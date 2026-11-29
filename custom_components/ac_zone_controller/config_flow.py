@@ -12,6 +12,7 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_BATTERY_SOC,
+    CONF_BEDROOM_PRESENCE,
     CONF_CLIMATE,
     CONF_DOORS,
     CONF_GLOBAL,
@@ -21,6 +22,7 @@ from .const import (
     CONF_NOTIFICATION_TARGETS,
     CONF_POWER_SWITCH,
     CONF_ROOM_COVER,
+    CONF_ROOM_BEDROOM,
     CONF_ROOM_ENABLED,
     CONF_ROOM_GAIN,
     CONF_ROOM_KEY,
@@ -42,6 +44,7 @@ from .const import (
     DEFAULTS,
     DEFAULT_NOTIFICATION_INTERVAL,
     DOMAIN,
+    is_bedroom,
 )
 
 
@@ -62,6 +65,7 @@ def _room_schema(room: dict[str, Any] | None = None) -> vol.Schema:
     room = room or {}
     schema: dict[Any, Any] = {
         vol.Required(CONF_ROOM_NAME, default=room.get(CONF_ROOM_NAME, "")): str,
+        vol.Required(CONF_ROOM_BEDROOM, default=is_bedroom(room)): selector.BooleanSelector(),
         vol.Required(
             CONF_ROOM_TEMPERATURE,
             default=room.get(CONF_ROOM_TEMPERATURE, ""),
@@ -91,6 +95,7 @@ def _clean_room(data: dict[str, Any]) -> dict[str, Any]:
     room = {
         CONF_ROOM_KEY: _slug(name),
         CONF_ROOM_NAME: name,
+        CONF_ROOM_BEDROOM: data[CONF_ROOM_BEDROOM],
         CONF_ROOM_TEMPERATURE: data[CONF_ROOM_TEMPERATURE],
         CONF_ROOM_COVER: data[CONF_ROOM_COVER],
         CONF_ROOM_PRESENCE: data.get(CONF_ROOM_PRESENCE, []),
@@ -130,6 +135,7 @@ class ACZoneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(CONF_NAME, default="AC Zone Controller"): str,
                 vol.Required(CONF_CLIMATE): _entity("climate"),
+                vol.Required(CONF_BEDROOM_PRESENCE, default=False): selector.BooleanSelector(),
                 vol.Optional(CONF_POWER_SWITCH): _entity("switch"),
                 vol.Optional(CONF_HOUSE_TEMPERATURE): _entity("sensor"),
                 vol.Optional(CONF_DOORS): _entity("binary_sensor", multiple=True),
@@ -184,11 +190,13 @@ class ACZoneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_room()
 
         title = self._global.pop(CONF_NAME, "AC Zone Controller")
+        bedroom_presence = self._global.pop(CONF_BEDROOM_PRESENCE, False)
         return self.async_create_entry(
             title=title,
             data=self._global,
             options={
                 CONF_ROOMS: self._rooms,
+                CONF_BEDROOM_PRESENCE: bedroom_presence,
                 CONF_SETTINGS: dict(DEFAULTS),
                 CONF_GLOBAL: {},
             },
@@ -207,7 +215,25 @@ class ACZoneOptionsFlow(config_entries.OptionsFlowWithReload):
         """Show options menu."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["add_room", "edit_room", "remove_room", "notifications", "solar_mode"],
+            menu_options=[
+                "add_room", "edit_room", "remove_room", "presence", "notifications", "solar_mode",
+            ],
+        )
+
+    async def async_step_presence(
+        self, user_input: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Choose whether bedrooms use their configured presence signals."""
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(title="", data={**options, **user_input})
+        return self.async_show_form(
+            step_id="presence",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_BEDROOM_PRESENCE, default=options.get(CONF_BEDROOM_PRESENCE, False)
+                ): selector.BooleanSelector(),
+            }),
         )
 
     async def async_step_solar_mode(

@@ -22,6 +22,8 @@ CONF_SMART_CONTROL: Final = "smart_control"
 CONF_HEAT_ADJUST_UP: Final = "heat_adjust_up"
 CONF_HEAT_ADJUST_DOWN: Final = "heat_adjust_down"
 CONF_ROOMS: Final = "rooms"
+CONF_BEDROOM_PRESENCE: Final = "bedroom_presence"
+CONF_ROOM_BEDROOM: Final = "bedroom"
 CONF_ROOM_KEY: Final = "key"
 CONF_ROOM_NAME: Final = "name"
 CONF_ROOM_TEMPERATURE: Final = "temperature_sensor"
@@ -33,6 +35,16 @@ CONF_SETTINGS: Final = "settings"
 CONF_GLOBAL: Final = "global"
 CONF_NOTIFICATION_INTERVAL: Final = "notification_interval"
 CONF_NOTIFICATION_TARGETS: Final = "notification_targets"
+
+
+def is_bedroom(room: dict) -> bool:
+    """Identify bedrooms in both current and pre-classification configurations."""
+    if CONF_ROOM_BEDROOM in room:
+        return bool(room[CONF_ROOM_BEDROOM])
+    key = room.get(CONF_ROOM_KEY, "")
+    return "bedroom" in room.get(CONF_ROOM_NAME, "").casefold() or key in {
+        "zoey_bedroom", "zoeys_room", "harrison_bedroom", "harrisons_room",
+    }
 
 DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 

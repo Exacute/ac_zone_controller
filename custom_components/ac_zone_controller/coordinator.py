@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import *
+from .const import is_bedroom
 
 _LOGGER = logging.getLogger(__name__)
 CONDITIONING = {HVACMode.HEAT, HVACMode.COOL}
@@ -43,6 +44,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if outdoor := entry.options.get(CONF_OUTDOOR_TEMPERATURE):
             self.entities[CONF_OUTDOOR_TEMPERATURE] = outdoor
         self.rooms = list(entry.options.get(CONF_ROOMS, []))
+        self.bedroom_presence = entry.options.get(CONF_BEDROOM_PRESENCE, False)
         self.settings = dict(DEFAULTS)
         self.settings.update(entry.options.get(CONF_SETTINGS, {}))
         self.settings.setdefault("rooms", {})
@@ -276,7 +278,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(state and state.state == "on")
 
     def occupied(self, room: dict[str, Any]) -> bool:
-        """Treat any configured active media player as room presence."""
+        """Check presence in living areas and bedrooms with presence enabled."""
+        if is_bedroom(room) and not self.bedroom_presence:
+            return True
         players = room.get(CONF_ROOM_PRESENCE, [])
         if not players:
             return True

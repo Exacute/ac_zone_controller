@@ -31,6 +31,7 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
+          "sleep_mode_entity": "Sleep Mode switch",
           "gain_entity": "Existing gain input_number helper",
           "bedroom": "Bedroom"
         }
@@ -79,6 +80,7 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
+          "sleep_mode_entity": "Sleep Mode switch",
           "gain_entity": "Existing gain input_number helper",
           "bedroom": "Bedroom"
         }
@@ -97,6 +99,7 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
+          "sleep_mode_entity": "Sleep Mode switch",
           "gain_entity": "Existing gain input_number helper",
           "bedroom": "Bedroom"
         }

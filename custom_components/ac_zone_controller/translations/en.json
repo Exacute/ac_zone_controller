@@ -18,7 +18,8 @@
           "gain_snapshot": "Saved room gain snapshot input_text",
           "smart_control": "Master smart-control enable helper",
           "heat_adjust_up": "Heating target increase button",
-          "heat_adjust_down": "Heating target decrease button"
+          "heat_adjust_down": "Heating target decrease button",
+          "bedroom_presence": "Use presence detection in bedrooms"
         }
       },
       "room": {
@@ -30,7 +31,8 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
-          "gain_entity": "Existing gain input_number helper"
+          "gain_entity": "Existing gain input_number helper",
+          "bedroom": "Bedroom"
         }
       },
       "more_rooms": {
@@ -57,7 +59,8 @@
           "edit_room": "Edit a room",
           "remove_room": "Remove a room",
           "notifications": "AC status notifications",
-          "solar_mode": "Solar heating and cooling"
+          "solar_mode": "Solar heating and cooling",
+          "presence": "Room presence"
         }
       },
       "notifications": {
@@ -76,7 +79,8 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
-          "gain_entity": "Existing gain input_number helper"
+          "gain_entity": "Existing gain input_number helper",
+          "bedroom": "Bedroom"
         }
       },
       "edit_room": {
@@ -93,7 +97,8 @@
           "cover": "Vent cover",
           "enabled_entity": "Room enabled helper",
           "presence_entities": "Media players used as presence signals",
-          "gain_entity": "Existing gain input_number helper"
+          "gain_entity": "Existing gain input_number helper",
+          "bedroom": "Bedroom"
         }
       },
       "remove_room": {
@@ -109,6 +114,13 @@
           "outdoor_temperature": "Outdoor temperature sensor",
           "solar_heat_target": "House heating target (°C)"
         }
+      },
+      "presence": {
+        "description": "With bedroom presence off, enabled bedrooms respond to temperature at all times. Living areas still use their configured presence signals.",
+        "data": {
+          "bedroom_presence": "Use presence detection in bedrooms"
+        },
+        "title": "Room presence"
       }
     },
     "abort": {

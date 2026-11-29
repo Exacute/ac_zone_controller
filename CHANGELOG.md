@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Add a configurable bedroom Sleep Mode switch that requests 100% vent opening in Fan Only and returns to temperature-based airflow in heating or cooling.
+- Add exponential damper opening above demand and a configurable opening near target, defaulting to 10%.
+
 ## 0.1.3
 
 - Make bedroom presence detection optional and off by default.

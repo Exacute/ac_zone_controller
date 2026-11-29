@@ -26,6 +26,8 @@ Global tuning values and per-room targets/gains are exposed as integration numbe
 
 The room climate entities expose target temperature for the Daikin's currently selected heat/cool mode. Change heat versus cool on the physical Daikin climate entity; the room climate entities do not select the global mode.
 
+To use a bedroom Sleep Mode switch, select its input boolean under **Configure → Edit a room → Sleep Mode switch**. While the switch is on and the Daikin is in Fan Only, the enabled bedroom requests 100% vent opening. When the Daikin returns to heating or cooling, the vent follows room temperature and the usual presence settings again.
+
 ## Status notifications
 
 Open **Settings → Devices & services → AC Zone Controller → Configure → AC status notifications** to choose a report interval from 5 minutes to 24 hours and one or more notification devices. The report includes the Daikin mode, house average when configured, and each room's temperature, current target, presence, enabled state, and vent position. The first report is sent after one full interval following startup. Leave the recipient list empty to disable reports.

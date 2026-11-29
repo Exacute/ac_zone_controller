@@ -22,6 +22,8 @@ This repository follows the HACS custom integration layout for [Exacute/ac_zone_
 
 Global tuning values and per-room targets/gains are exposed as integration number entities. Use the integration options page to add, edit, or remove rooms.
 
+**Vent opening near target** defaults to 10% for enabled rooms that qualify for airflow and are within the temperature tolerance. The vent closes if the room goes beyond tolerance on the side where it no longer needs conditioning. On the demand side, the target opening rises exponentially up to 100%. The heating or cooling differential controls the width of that ramp, and the room gain adjusts how quickly that room opens. Vent step size still limits each physical movement. The near-target opening alone does not count as a heating or cooling request.
+
 The room climate entities expose target temperature for the Daikin's currently selected heat/cool mode. Change heat versus cool on the physical Daikin climate entity; the room climate entities do not select the global mode.
 
 ## Status notifications

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import timedelta
 import json
 import logging
+from math import expm1
 from time import monotonic
 from typing import Any
 
@@ -406,7 +407,11 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Build each room's demand and display state from its sensor and target."""
         result: dict[str, dict[str, Any]] = {}
         tolerance = self.setting("temperature_tolerance", default=0.6)
-        step = self.setting("vent_step", default=10.0)
+        minimum = self.setting("vent_at_target", default=10.0)
+        differential = self.setting(
+            "cold_differential" if mode == HVACMode.COOL else "hot_differential",
+            default=1.0,
+        )
         for room in self.rooms:
             key = room[CONF_ROOM_KEY]
             temp = numeric(self.state(room[CONF_ROOM_TEMPERATURE]))
@@ -415,20 +420,14 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             error = demand = desired = 0.0
             reached = False
             if temp is not None and target is not None and enabled and occupied:
-                error = temp - target if mode == HVACMode.COOL else target - temp
+                error = round(temp - target if mode == HVACMode.COOL else target - temp, 3)
+                reached = abs(error) <= tolerance
+                if reached:
+                    desired = minimum
                 if error > tolerance:
-                    differential = self.setting(
-                        "cold_differential" if mode == HVACMode.COOL else "hot_differential",
-                        default=1.0,
-                    )
                     demand = error
-                    desired = min(100.0, max(
-                        step,
-                        (error - tolerance) * self.gain(room) * 100.0
-                        + (step if error > differential else 0.0),
-                    ))
-                else:
-                    reached = abs(error) <= tolerance
+                    progress = min(1.0, (error - tolerance) * self.gain(room) / differential)
+                    desired = minimum + (100.0 - minimum) * expm1(2.0 * progress) / expm1(2.0)
             result[key] = {
                 "name": room[CONF_ROOM_NAME], "temperature": temp, "target": target,
                 "error": error if temp is not None and target is not None else None,

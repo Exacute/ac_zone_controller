@@ -52,6 +52,7 @@ DEFAULTS: Final = {
     "temperature_tolerance": 0.6,
     "reached_delay": 5.0,
     "vent_step": 10.0,
+    "vent_at_target": 10.0,
     "hot_differential": 1.0,
     "cold_differential": 1.0,
     "heating_adjust_step": 0.5,

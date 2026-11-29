@@ -118,7 +118,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 watched.update(item for item in value if isinstance(item, str))
         for room in self.rooms:
             watched.update(room.get(key) for key in (
-                CONF_ROOM_TEMPERATURE, CONF_ROOM_COVER, CONF_ROOM_ENABLED, CONF_ROOM_GAIN
+                CONF_ROOM_TEMPERATURE, CONF_ROOM_COVER, CONF_ROOM_ENABLED, CONF_ROOM_GAIN,
+                CONF_ROOM_SLEEP_MODE,
             ) if room.get(key))
             watched.update(room.get(CONF_ROOM_PRESENCE, []))
         self._unsubscribers.append(async_track_state_change_event(
@@ -433,6 +434,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "error": error if temp is not None and target is not None else None,
                 "enabled": enabled, "occupied": occupied, "demand": demand,
                 "desired_position": desired, "reached": reached,
+                "sleep_mode": room.get(CONF_ROOM_SLEEP_MODE) if is_bedroom(room) else None,
                 "cover": room[CONF_ROOM_COVER], "mode": mode,
             }
         return result
@@ -442,10 +444,19 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         """Move each vent by at most one configured step toward room demand."""
         step = self.setting("vent_step", default=10.0)
+        fan_only = self.physical_mode() == FAN and self._pending_mode not in CONDITIONING
         for zone in zones.values():
-            if zone["temperature"] is None and not circulate:
+            sleep_mode = self.state(zone["sleep_mode"]) if fan_only and zone["enabled"] else None
+            sleep_airflow = sleep_mode is not None and sleep_mode.state == "on"
+            if sleep_airflow:
+                zone["desired_position"] = 100.0
+            if zone["temperature"] is None and not (circulate or sleep_airflow):
                 continue
-            desired = zone["desired_position"] if zone["enabled"] and (circulate or zone["occupied"]) else 0.0
+            desired = (
+                zone["desired_position"]
+                if zone["enabled"] and (circulate or zone["occupied"] or sleep_airflow)
+                else 0.0
+            )
             state = self.state(zone["cover"])
             if state is None:
                 continue

@@ -28,6 +28,7 @@ from .const import (
     CONF_ROOM_KEY,
     CONF_ROOM_NAME,
     CONF_ROOM_PRESENCE,
+    CONF_ROOM_SLEEP_MODE,
     CONF_ROOM_TEMPERATURE,
     CONF_ROOMS,
     CONF_SETTINGS,
@@ -86,6 +87,10 @@ def _room_schema(room: dict[str, Any] | None = None) -> vol.Schema:
             default=room.get(CONF_ROOM_GAIN),
         ): _entity("input_number"),
     }
+    if sleep_mode := room.get(CONF_ROOM_SLEEP_MODE):
+        schema[vol.Optional(CONF_ROOM_SLEEP_MODE, description={"suggested_value": sleep_mode})] = _entity("input_boolean")
+    else:
+        schema[vol.Optional(CONF_ROOM_SLEEP_MODE)] = _entity("input_boolean")
     return vol.Schema(schema)
 
 
@@ -100,7 +105,7 @@ def _clean_room(data: dict[str, Any]) -> dict[str, Any]:
         CONF_ROOM_COVER: data[CONF_ROOM_COVER],
         CONF_ROOM_PRESENCE: data.get(CONF_ROOM_PRESENCE, []),
     }
-    for key in (CONF_ROOM_ENABLED, CONF_ROOM_GAIN):
+    for key in (CONF_ROOM_ENABLED, CONF_ROOM_GAIN, CONF_ROOM_SLEEP_MODE):
         if data.get(key):
             room[key] = data[key]
     return room

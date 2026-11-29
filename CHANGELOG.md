@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- Make bedroom presence detection optional and off by default.
+- Keep configured presence detection active in living areas.
+- Add a Bedroom checkbox for rooms that need explicit classification.
+
 ## 0.1.2
 
 - Add an optional 15-minute fan-only cycle before selecting a solar heating or cooling mode.

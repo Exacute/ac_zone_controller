@@ -21,6 +21,8 @@ from .const import is_bedroom
 _LOGGER = logging.getLogger(__name__)
 CONDITIONING = {HVACMode.HEAT, HVACMode.COOL}
 FAN = HVACMode.FAN_ONLY
+SOLAR_FAN_SECONDS = 15 * 60
+SOLAR_IMPORT_HOLD_SECONDS = 5 * 60
 ACTIVE_MEDIA_STATES = {"on", "playing", "paused", "buffering"}
 
 
@@ -71,6 +73,10 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.solar_paused = False
         self.solar_powered_off = False
         self.solar_offset = 0.0
+        self.solar_import_high: bool | None = None
+        self.solar_import_since: float | None = None
+        self.solar_offset_baseline: float | None = None
+        self.solar_offset_blocked = False
         self.zone_status: dict[str, dict[str, Any]] = {}
         self._adjust_states: dict[str, bool] = {}
         # Wait a full interval after startup so loading or reloading the entry
@@ -281,6 +287,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def occupied(self, room: dict[str, Any]) -> bool:
         """Check presence in living areas and bedrooms with presence enabled."""
+        if not room.get(CONF_ROOM_USE_MEDIA_PRESENCE, True):
+            return True
         if is_bedroom(room) and not self.bedroom_presence:
             return True
         players = room.get(CONF_ROOM_PRESENCE, [])
@@ -306,12 +314,12 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.smart_control_enabled():
             self.solar_fan_started = None
             self.solar_conditioning_mode = None
+            self._reset_solar_offset()
             self.zone_status = self._calculate_zones(self.selected_mode())
             return
         self._observe_mode(self.physical_mode())
         mode = self.selected_mode()
         external_owner = self.external_solar_owner()
-        self.solar_offset = 0.0
         solar_owns_mode = False
 
         self.zone_status = self._calculate_zones(mode)
@@ -323,12 +331,20 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not auto_solar:
             self.solar_fan_started = None
             self.solar_conditioning_mode = None
+            self._reset_solar_offset()
 
         if auto_solar:
             solar_owns_mode = await self._solar_auto_mode(mode)
-            if self.physical_mode() == FAN and self.fan_owned and solar_owns_mode:
+            if (
+                self.physical_mode() == FAN
+                and self.fan_owned
+                and solar_owns_mode
+                and self.solar_fan_started is not None
+                and monotonic() - self.solar_fan_started < SOLAR_FAN_SECONDS
+                and not self.door_open()
+            ):
                 for zone in self.zone_status.values():
-                    zone["desired_position"] = 100.0
+                    zone["desired_position"] = 100.0 if zone["enabled"] else 0.0
                 await self._control_vents(self.zone_status, circulate=True)
             else:
                 await self._control_vents(self.zone_status)
@@ -485,11 +501,21 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         chosen = max(requesting or eligible,
                      key=lambda z: z["demand"] if requesting else abs(z["error"] or 0))
         target = float(chosen["target"])
-        if mode == HVACMode.COOL and self.settings.get("solar_enabled"):
-            target += self.solar_offset
         state = self.state(self.entities.get(CONF_CLIMATE))
         if state is None:
             return
+        if mode == HVACMode.COOL and self.settings.get("solar_enabled"):
+            current_temperature = state.attributes.get("current_temperature")
+            if (
+                requesting
+                and self.solar_offset > 0
+                and self.solar_conditioning_mode == HVACMode.COOL
+                and isinstance(current_temperature, (int, float))
+                and current_temperature <= target + self.solar_offset
+            ):
+                self.solar_offset = 0.0
+                self.solar_offset_blocked = True
+            target += self.solar_offset
         try:
             current = float(state.attributes.get("temperature"))
         except (TypeError, ValueError):
@@ -521,7 +547,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow().timestamp()
         active = [z for z in zones.values() if z["enabled"] and z["occupied"]
                   and z["temperature"] is not None]
-        all_reached = bool(active) and all(z["reached"] for z in active)
+        all_reached = bool(active) and all(z["demand"] == 0 for z in active)
         if all_reached:
             self.target_stable_since = self.target_stable_since or now
         else:
@@ -530,40 +556,89 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and now - self.target_stable_since >= self.setting("reached_delay", default=5))
         return not active or self.door_open() or held
 
+    def _reset_solar_offset(self) -> None:
+        """Clear the power tracking for the current cooling session."""
+        self.solar_offset = 0.0
+        self.solar_import_high = None
+        self.solar_import_since = None
+        self.solar_offset_baseline = None
+        self.solar_offset_blocked = False
+
+    def _update_solar_offset(self, grid: float | None, demand: float, now: float) -> None:
+        """Adjust the Daikin target after sustained import or recovery."""
+        if grid is None or not demand:
+            self._reset_solar_offset()
+            return
+
+        high = grid > self.setting("solar_grid_limit", default=50)
+        if high != self.solar_import_high or self.solar_import_since is None:
+            self.solar_import_high = high
+            self.solar_import_since = now
+
+        if self.solar_offset_baseline is not None and demand >= self.solar_offset_baseline + 0.5:
+            self.solar_offset = 0.0
+            self.solar_offset_blocked = True
+
+        if now - self.solar_import_since < SOLAR_IMPORT_HOLD_SECONDS:
+            return
+        if not high:
+            self.solar_offset = 0.0
+            self.solar_offset_baseline = None
+            self.solar_offset_blocked = False
+        elif not self.solar_offset and not self.solar_offset_blocked:
+            self.solar_offset = 1.0
+            self.solar_offset_baseline = demand
+
     async def _solar_auto_mode(self, mode: str | None) -> bool:
-        """Circulate air before selecting a solar conditioning mode."""
+        """Keep cooling on demand and use solar availability to trim the setpoint."""
         physical = self.physical_mode()
+        now = monotonic()
         if self._pending_mode is not None:
-            if monotonic() - self.mode_requested_at < 60:
+            if now - self.mode_requested_at < 60:
                 return True
             self._pending_mode = None
-        if physical not in CONDITIONING and not (physical == FAN and self.fan_owned):
+
+        grid = numeric(self.state(self.entities.get(CONF_GRID_POWER)))
+        if physical == HVACMode.COOL:
+            self.solar_conditioning_mode = HVACMode.COOL
             self.solar_fan_started = None
-            self.solar_conditioning_mode = None
+            demand = max((zone["demand"] for zone in self.zone_status.values()), default=0.0)
+            self._update_solar_offset(grid, demand, now)
+            if self._conditioning_pause_required(self.zone_status, HVACMode.COOL):
+                await self._set_mode(FAN, preserve=HVACMode.COOL)
+            return True
+
+        self._reset_solar_offset()
+        cooling_hold = (
+            physical == FAN and self.fan_owned and self.solar_conditioning_mode == HVACMode.COOL
+        )
+        if cooling_hold:
+            if not self.door_open() and any(zone["demand"] > 0 for zone in self.zone_status.values()):
+                self.solar_fan_started = None
+                await self._set_mode(HVACMode.COOL, solar=True)
+                return True
+
+        in_cycle = cooling_hold or (
+            physical == FAN and self.fan_owned and self.solar_fan_started is not None
+        )
+        if physical != HVACMode.HEAT and not (physical == FAN and self.fan_owned):
+            self.solar_fan_started = None
             return False
+        if self.door_open():
+            return in_cycle
 
         indoor = numeric(self.state(self.entities.get(CONF_HOUSE_TEMPERATURE)))
         outdoor = numeric(self.state(self.entities.get(CONF_OUTDOOR_TEMPERATURE)))
         generation = numeric(self.state(self.entities.get(CONF_SOLAR_GENERATION)))
         load = numeric(self.state(self.entities.get(CONF_SOLAR_LOAD)))
-        grid = numeric(self.state(self.entities.get(CONF_GRID_POWER)))
-        ready = (
-            generation is not None
-            and generation >= self.setting("solar_resume_generation", default=500)
-            and load is not None
-            and grid is not None
-            and grid <= self.setting("solar_grid_limit", default=50)
-            and indoor is not None
-            and outdoor is not None
-            and not self.door_open()
-            and any(zone["enabled"] for zone in self.zone_status.values())
-        )
-        if not ready:
-            self.solar_fan_started = None
-            if physical in CONDITIONING and self.solar_conditioning_mode == physical:
-                await self._set_mode(FAN, preserve=mode)
-            self.solar_conditioning_mode = None
-            return physical == FAN or self._pending_mode == FAN
+        if (
+            generation is None
+            or generation < self.setting("solar_resume_generation", default=500)
+            or load is None or grid is None
+            or grid > self.setting("solar_grid_limit", default=50)
+            or indoor is None or outdoor is None
+        ):
+            return in_cycle
 
         cooling_target = self.setting("solar_cool_temperature", default=26.0)
         heating_target = self.entry.options.get(CONF_SOLAR_HEAT_TARGET, 23.5)
@@ -572,19 +647,19 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             requested_mode = HVACMode.COOL
         elif outdoor < 15.0 and indoor < heating_target:
             requested_mode = HVACMode.HEAT
+        if requested_mode is None or not any(
+            zone["demand"] > 0 for zone in self._calculate_zones(requested_mode).values()
+        ):
+            return in_cycle
 
-        if physical in CONDITIONING:
-            self.solar_fan_started = None
-            if self.solar_conditioning_mode == physical and requested_mode == physical:
-                return True
-            self.solar_conditioning_mode = None
+        if physical == HVACMode.HEAT:
+            if requested_mode == physical:
+                return False
             await self._set_mode(FAN, preserve=mode)
             return True
-
-        now = monotonic()
         if self.solar_fan_started is None:
             self.solar_fan_started = now
-        if now - self.solar_fan_started >= 15 * 60 and requested_mode is not None:
+        if now - self.solar_fan_started >= SOLAR_FAN_SECONDS:
             await self._set_mode(requested_mode, solar=True)
             self.solar_conditioning_mode = requested_mode
             self.solar_fan_started = None

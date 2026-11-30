@@ -28,6 +28,7 @@ from .const import (
     CONF_ROOM_KEY,
     CONF_ROOM_NAME,
     CONF_ROOM_PRESENCE,
+    CONF_ROOM_USE_MEDIA_PRESENCE,
     CONF_ROOM_SLEEP_MODE,
     CONF_ROOM_TEMPERATURE,
     CONF_ROOMS,
@@ -79,6 +80,10 @@ def _room_schema(room: dict[str, Any] | None = None) -> vol.Schema:
             default=room.get(CONF_ROOM_ENABLED),
         ): _entity("input_boolean"),
         vol.Optional(
+            CONF_ROOM_USE_MEDIA_PRESENCE,
+            default=room.get(CONF_ROOM_USE_MEDIA_PRESENCE, True),
+        ): selector.BooleanSelector(),
+        vol.Optional(
             CONF_ROOM_PRESENCE,
             default=room.get(CONF_ROOM_PRESENCE, []),
         ): _entity("media_player", multiple=True),
@@ -104,6 +109,7 @@ def _clean_room(data: dict[str, Any]) -> dict[str, Any]:
         CONF_ROOM_TEMPERATURE: data[CONF_ROOM_TEMPERATURE],
         CONF_ROOM_COVER: data[CONF_ROOM_COVER],
         CONF_ROOM_PRESENCE: data.get(CONF_ROOM_PRESENCE, []),
+        CONF_ROOM_USE_MEDIA_PRESENCE: data.get(CONF_ROOM_USE_MEDIA_PRESENCE, True),
     }
     for key in (CONF_ROOM_ENABLED, CONF_ROOM_GAIN, CONF_ROOM_SLEEP_MODE):
         if data.get(key):

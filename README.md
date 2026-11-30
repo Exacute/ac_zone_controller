@@ -22,6 +22,8 @@ This repository follows the HACS custom integration layout for [Exacute/ac_zone_
 
 Global tuning values and per-room targets/gains are exposed as integration number entities. Use the integration options page to add, edit, or remove rooms.
 
+Turn off **Use media presence** in any room to let its thermostat call for airflow even when its media players are idle. Configured players are kept for when you turn the checkbox back on. Bedrooms also require the integration-wide bedroom presence option before their media players affect airflow.
+
 **Vent opening near target** defaults to 10% for enabled rooms that qualify for airflow and are within the temperature tolerance. The vent closes if the room goes beyond tolerance on the side where it no longer needs conditioning. On the demand side, the target opening rises exponentially up to 100%. The heating or cooling differential controls the width of that ramp, and the room gain adjusts how quickly that room opens. Vent step size still limits each physical movement. The near-target opening alone does not count as a heating or cooling request.
 
 The room climate entities expose target temperature for the Daikin's currently selected heat/cool mode. Change heat versus cool on the physical Daikin climate entity; the room climate entities do not select the global mode.
@@ -36,9 +38,11 @@ Once the integration report is configured and verified, disable the separate JAR
 
 ## Solar settings
 
-Under **Configure → Solar heating and cooling**, select an outdoor temperature sensor and set the house heating target (default 23.5°C). Configure a house-average temperature sensor as well. Both temperature sensors must report in °C. With solar control enabled and sufficient PV generation and acceptable grid import, the controller selects fan-only and circulates air through enabled rooms for 15 minutes. It then uses the latest readings to select cooling if both temperatures exceed the house cooling target (default 26°C), or heating if outdoors is below 15°C and indoors is below the house heating target. It stays in fan-only while waiting for a qualifying temperature. A manually off Daikin is not started. Without the outdoor sensor, the existing cooling-only rules apply.
+Under **Configure → Solar heating and cooling**, select an outdoor temperature sensor and set the house heating target (default 23.5°C). Configure a house-average temperature sensor as well. Both sensors must report in °C. When solar control starts a conditioning mode, it uses a 15-minute fan-only cycle before selecting the mode. Mode selection requires adequate solar power, room demand, and qualifying indoor and outdoor temperatures. Cooling requires both temperatures to exceed the house cooling target (default 26°C). Heating requires outdoor temperature below 15°C and indoor temperature below the house heating target.
 
-The integrated solar controller starts disabled to prevent competing commands while JARVIS is active. Its switch can be enabled after the JARVIS monitor and resumer are disabled. It uses the configured PV generation, house load, grid flow, and house-average temperature entities. Positive grid flow is treated as importing; the controller will not request cooling above the configured import limit. Solar headroom is conservatively capped by both grid export and PV generation minus house load. Battery SOC can be selected for setup context but is not yet part of the control rule.
+If the Daikin is already cooling, room demand keeps it in Cool. An open door or satisfied rooms can still cause a Fan Only hold. When a room needs cooling again and the doors are closed, the controller resumes Cool without another circulation cycle.
+
+Five continuous minutes above the grid import limit raises the Daikin's cooling setpoint by 1°C. The controller clears the offset after five minutes within the limit, or earlier if room demand worsens by 0.5°C or the Daikin reaches the adjusted setpoint while a room still needs cooling. Individual room targets stay the same. Without an outdoor sensor, the legacy cooling-only solar rules apply.
 
 ## Current limitations
 

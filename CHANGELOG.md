@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Keep active cooling while rooms need it and adjust the Daikin setpoint after sustained grid import.
+- Resume cooling after a door hold without repeating the solar fan cycle.
+- Add a per-room checkbox that allows thermostat demand without media-player presence.
+
 ## 0.1.4
 
 - Add a configurable bedroom Sleep Mode switch that requests 100% vent opening in Fan Only and returns to temperature-based airflow in heating or cooling.

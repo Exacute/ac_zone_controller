@@ -35,6 +35,7 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
     def __init__(self, coordinator: ACZoneCoordinator, room: dict[str, Any]) -> None:
         """Bind a room's own target controls to the shared AC coordinator."""
         super().__init__(coordinator)
+        # Home Assistant keeps registry entries keyed to the entry ID and room key.
         self.room = room
         self._attr_name = room[CONF_ROOM_NAME]
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{room[CONF_ROOM_KEY]}_thermostat"
@@ -51,6 +52,7 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
     def hvac_mode(self) -> HVACMode | None:
         """Report the physical Daikin mode without changing it."""
         mode = self.coordinator.physical_mode()
+        # The room entity displays the physical unit's mode. It has no mode selector.
         if mode in (HVACMode.HEAT, HVACMode.COOL, HVACMode.FAN_ONLY, HVACMode.OFF):
             return HVACMode(mode)
         return None
@@ -74,6 +76,7 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
     def native_target_temperature(self) -> float | None:
         """Return this room's target for the selected global mode."""
         mode = self.coordinator.selected_mode()
+        # Fan-only can be temporary, so keep showing the saved heat or cool target.
         if mode not in (HVACMode.HEAT, HVACMode.COOL):
             return None
         return self.coordinator.room_target(self.room[CONF_ROOM_KEY], mode)

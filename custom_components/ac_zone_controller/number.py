@@ -26,6 +26,7 @@ class SettingDescription:
     default: float = 0.0
 
 
+# Each description links a dashboard number to a coordinator settings key and input range.
 GLOBAL_SETTINGS = (
     SettingDescription(key="temperature_tolerance", name="Temperature tolerance", minimum=0.1, maximum=3.0, step=0.1, unit=UnitOfTemperature.CELSIUS, default=0.6),
     SettingDescription(key="reached_delay", name="Target reached delay", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=5.0),

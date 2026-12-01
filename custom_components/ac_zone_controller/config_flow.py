@@ -59,6 +59,7 @@ def _entity(domain: str | list[str], *, multiple: bool = False) -> selector.Enti
 
 def _slug(value: str) -> str:
     """Turn a user-facing room name into a stable lowercase key."""
+    # The key also identifies saved settings and the room's Home Assistant entities.
     return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
 
 
@@ -101,6 +102,7 @@ def _room_schema(room: dict[str, Any] | None = None) -> vol.Schema:
 
 def _clean_room(data: dict[str, Any]) -> dict[str, Any]:
     """Normalize form data before storing a room in config-entry options."""
+    # Setup and both room-edit paths share this shape so the coordinator can read them alike.
     name = data[CONF_ROOM_NAME].strip()
     room = {
         CONF_ROOM_KEY: _slug(name),
@@ -201,6 +203,7 @@ class ACZoneConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self.async_step_room()
 
         title = self._global.pop(CONF_NAME, "AC Zone Controller")
+        # Store the editable bedroom policy in options alongside the room definitions.
         bedroom_presence = self._global.pop(CONF_BEDROOM_PRESENCE, False)
         return self.async_create_entry(
             title=title,
@@ -378,6 +381,7 @@ class ACZoneOptionsFlow(config_entries.OptionsFlowWithReload):
                     errors={"base": "duplicate_room"},
                 )
             rooms[rooms.index(current)] = updated
+            # OptionsFlowWithReload rebuilds subscriptions from the saved room definitions.
             return self.async_create_entry(
                 title="",
                 data={**self.config_entry.options, CONF_ROOMS: rooms},

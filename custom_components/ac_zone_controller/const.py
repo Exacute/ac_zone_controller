@@ -6,6 +6,7 @@ DOMAIN: Final = "ac_zone_controller"
 PLATFORMS: Final = ("climate", "number", "sensor", "switch")
 
 CONF_NAME: Final = "name"
+# These strings are persisted as configuration keys. Changing them requires a migration.
 CONF_CLIMATE: Final = "climate"
 CONF_POWER_SWITCH: Final = "power_switch"
 CONF_HOUSE_TEMPERATURE: Final = "house_temperature"
@@ -41,6 +42,7 @@ CONF_NOTIFICATION_TARGETS: Final = "notification_targets"
 
 def is_bedroom(room: dict) -> bool:
     """Identify bedrooms in both current and pre-classification configurations."""
+    # An explicit checkbox takes precedence over the fallback for older room records.
     if CONF_ROOM_BEDROOM in room:
         return bool(room[CONF_ROOM_BEDROOM])
     key = room.get(CONF_ROOM_KEY, "")
@@ -50,6 +52,7 @@ def is_bedroom(room: dict) -> bool:
 
 DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 
+# Defaults apply when a setting is absent. Existing installations may have saved overrides.
 DEFAULTS: Final = {
     "temperature_tolerance": 0.6,
     "reached_delay": 5.0,
@@ -66,6 +69,7 @@ DEFAULTS: Final = {
     "solar_headroom_reference": 500.0,
 }
 
+# Per-room tuples are ordered as heating target, cooling target, then damper gain.
 ROOM_DEFAULTS: Final = {
     "main_living": (23.5, 22.0, 0.62),
     "formal_lounge": (23.5, 22.0, 0.84),

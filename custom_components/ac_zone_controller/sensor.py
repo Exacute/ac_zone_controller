@@ -25,6 +25,7 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 
 class RoomErrorSensor(CoordinatorEntity[ACZoneCoordinator], SensorEntity):
+    # Report the last control cycle's error so diagnostics use the same inputs as the vents.
     """Temperature error for a room relative to its active target."""
 
     _attr_has_entity_name = True
@@ -59,6 +60,7 @@ class RoomErrorSensor(CoordinatorEntity[ACZoneCoordinator], SensorEntity):
 
 
 class SolarStatusSensor(CoordinatorEntity[ACZoneCoordinator], SensorEntity):
+    # This status describes controller ownership and availability, not compressor activity.
     """Report the integrated solar controller state."""
 
     _attr_has_entity_name = True

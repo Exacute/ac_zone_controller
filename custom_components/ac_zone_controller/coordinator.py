@@ -61,6 +61,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._loaded = False
         self._last_mode: str | None = None
         self._pending_mode: str | None = None
+        # Keep the conditioning mode across a temporary Fan Only hold. Ownership
+        # distinguishes a controller-issued hold from Fan Only selected by the user.
         self.previous_mode: str | None = None
         self.fan_owned = False
         self.target_stable_since: float | None = None
@@ -73,6 +75,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.solar_paused = False
         self.solar_powered_off = False
         self.solar_offset = 0.0
+        # Offset timing is session-local. A restart requires fresh import readings.
         self.solar_import_high: bool | None = None
         self.solar_import_since: float | None = None
         self.solar_offset_baseline: float | None = None
@@ -99,6 +102,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_start(self) -> None:
         """Restore state, watch inputs, and start periodic control."""
         data = await self._store.async_load() or {}
+        # Stored runtime tuning wins over setup defaults. Fill in rooms added since the last save.
         self.settings.update(data.get("settings", {}))
         room_settings = self.settings.setdefault("rooms", {})
         for room in self.rooms:
@@ -117,6 +121,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._restore_gain_snapshot()
 
         watched: set[str] = set()
+        # State events can trigger an early refresh. Periodic refreshes also advance timers.
         for value in self.entities.values():
             if isinstance(value, str):
                 watched.add(value)
@@ -287,6 +292,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def occupied(self, room: dict[str, Any]) -> bool:
         """Check presence in living areas and bedrooms with presence enabled."""
+        # Room opt-out applies everywhere. Bedrooms also have a shared opt-in.
         if not room.get(CONF_ROOM_USE_MEDIA_PRESENCE, True):
             return True
         if is_bedroom(room) and not self.bedroom_presence:
@@ -323,6 +329,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         solar_owns_mode = False
 
         self.zone_status = self._calculate_zones(mode)
+        # The configured outdoor sensor selects the automatic solar mode path.
+        # Installations without it continue through the legacy solar logic below.
         auto_solar = (
             self.settings.get("solar_enabled")
             and self.entities.get(CONF_OUTDOOR_TEMPERATURE)
@@ -335,6 +343,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if auto_solar:
             solar_owns_mode = await self._solar_auto_mode(mode)
+            # Open enabled room vents for mixing only during the initial fan window.
             if (
                 self.physical_mode() == FAN
                 and self.fan_owned
@@ -356,6 +365,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             await self._control_vents(self.zone_status)
         if external_owner:
+            # JARVIS owns Daikin mode and setpoint while its flag is on.
             self.target_stable_since = None
         else:
             if self.physical_mode() in CONDITIONING and mode in CONDITIONING:
@@ -400,6 +410,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._adjust_states[key] = is_on
     def _observe_mode(self, mode: str | None) -> None:
         """Treat physical heat/cool changes as explicit user choices."""
+        # A matching pending mode confirms our service call. An unrelated mode
+        # change can invalidate the remembered solar session.
         if mode in CONDITIONING:
             if self._pending_mode == mode:
                 self._pending_mode = None
@@ -437,13 +449,16 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             error = demand = desired = 0.0
             reached = False
             if temp is not None and target is not None and enabled and occupied:
+                # Positive error means the room needs more conditioning in either mode.
                 error = round(temp - target if mode == HVACMode.COOL else target - temp, 3)
                 reached = abs(error) <= tolerance
                 if reached:
+                    # Near-target airflow is independent of compressor demand.
                     desired = minimum
                 if error > tolerance:
                     demand = error
                     progress = min(1.0, (error - tolerance) * self.gain(room) / differential)
+                    # Normalise the exponential so full progress always yields 100%.
                     desired = minimum + (100.0 - minimum) * expm1(2.0 * progress) / expm1(2.0)
             result[key] = {
                 "name": room[CONF_ROOM_NAME], "temperature": temp, "target": target,
@@ -465,8 +480,10 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             sleep_mode = self.state(zone["sleep_mode"]) if fan_only and zone["enabled"] else None
             sleep_airflow = sleep_mode is not None and sleep_mode.state == "on"
             if sleep_airflow:
+                # Sleep Mode is a fan-only vent override. It leaves room demand alone.
                 zone["desired_position"] = 100.0
             if zone["temperature"] is None and not (circulate or sleep_airflow):
+                # Hold the damper's last position while its temperature is missing.
                 continue
             desired = (
                 zone["desired_position"]
@@ -498,6 +515,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not eligible:
             return
         requesting = [z for z in eligible if z["demand"] > 0]
+        # The Daikin accepts one setpoint. Prefer the room asking for the most conditioning.
         chosen = max(requesting or eligible,
                      key=lambda z: z["demand"] if requesting else abs(z["error"] or 0))
         target = float(chosen["target"])
@@ -506,6 +524,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if mode == HVACMode.COOL and self.settings.get("solar_enabled"):
             current_temperature = state.attributes.get("current_temperature")
+            # Drop the offset if the unit may stop cooling while a zone is still warm.
             if (
                 requesting
                 and self.solar_offset > 0
@@ -547,6 +566,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow().timestamp()
         active = [z for z in zones.values() if z["enabled"] and z["occupied"]
                   and z["temperature"] is not None]
+        # A room on the satisfied side of its target also has zero demand.
         all_reached = bool(active) and all(z["demand"] == 0 for z in active)
         if all_reached:
             self.target_stable_since = self.target_stable_since or now
@@ -571,11 +591,13 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
 
         high = grid > self.setting("solar_grid_limit", default=50)
+        # A change in import status restarts the timer in either direction.
         if high != self.solar_import_high or self.solar_import_since is None:
             self.solar_import_high = high
             self.solar_import_since = now
 
         if self.solar_offset_baseline is not None and demand >= self.solar_offset_baseline + 0.5:
+            # Protect room comfort and wait for a power recovery before retrying.
             self.solar_offset = 0.0
             self.solar_offset_blocked = True
 
@@ -600,6 +622,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         grid = numeric(self.state(self.entities.get(CONF_GRID_POWER)))
         if physical == HVACMode.COOL:
+            # Adopt existing cooling immediately. Solar can adjust effort without a fan cycle.
             self.solar_conditioning_mode = HVACMode.COOL
             self.solar_fan_started = None
             demand = max((zone["demand"] for zone in self.zone_status.values()), default=0.0)
@@ -613,6 +636,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             physical == FAN and self.fan_owned and self.solar_conditioning_mode == HVACMode.COOL
         )
         if cooling_hold:
+            # A door or satisfied-room hold can resume cooling directly when demand returns.
             if not self.door_open() and any(zone["demand"] > 0 for zone in self.zone_status.values()):
                 self.solar_fan_started = None
                 await self._set_mode(HVACMode.COOL, solar=True)
@@ -638,6 +662,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             or grid > self.setting("solar_grid_limit", default=50)
             or indoor is None or outdoor is None
         ):
+            # These checks gate a new mode. Keep an existing fan timer while power recovers.
             return in_cycle
 
         cooling_target = self.setting("solar_cool_temperature", default=26.0)
@@ -667,6 +692,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _solar_control(self) -> bool:
         """Run solar protection only if the user has already selected cool."""
+        # Legacy path for installations that have no outdoor temperature sensor.
         if not self.settings.get("solar_enabled") or self.external_solar_owner():
             return False
         if not all(self.entities.get(key) for key in (
@@ -763,6 +789,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for room in self.rooms:
             gain_entity = room.get(CONF_ROOM_GAIN)
             if gain_entity:
+                # A configured helper delegates tuning to the existing Home Assistant script.
                 try:
                     await self.hass.services.async_call(
                         "script", "ac_auto_tune_gain",
@@ -837,6 +864,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _set_mode(self, mode: str, *, preserve: str | None = None, solar: bool = False) -> None:
         """Set fan temporarily or restore the user's earlier mode."""
+        # Track the request before dispatch. The entity reports the new mode asynchronously.
         physical = self.physical_mode()
         if mode == FAN:
             if physical in CONDITIONING:

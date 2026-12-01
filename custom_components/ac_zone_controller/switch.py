@@ -44,6 +44,7 @@ class SolarControllerSwitch(CoordinatorEntity[ACZoneCoordinator], SwitchEntity):
 
     async def async_turn_on(self, **kwargs) -> None:
         """Enable solar controller."""
+        # The switch changes controller policy. The coordinator decides whether to move the Daikin.
         await self.coordinator.async_set_solar_enabled(True)
 
     async def async_turn_off(self, **kwargs) -> None:

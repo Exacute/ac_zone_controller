@@ -11,6 +11,7 @@ from .coordinator import ACZoneCoordinator
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up an AC Zone Controller config entry."""
     coordinator = ACZoneCoordinator(hass, entry)
+    # Publish the coordinator before loading the entity platforms that look it up.
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await coordinator.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -22,6 +23,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     coordinator: ACZoneCoordinator = hass.data[DOMAIN].pop(entry.entry_id)
+    # Release the state-change subscriptions after the entity platforms unload.
     await coordinator.async_stop()
     if not hass.data[DOMAIN]:
         hass.data.pop(DOMAIN)

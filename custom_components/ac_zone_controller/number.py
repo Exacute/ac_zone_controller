@@ -30,6 +30,8 @@ class SettingDescription:
 GLOBAL_SETTINGS = (
     SettingDescription(key="temperature_tolerance", name="Temperature tolerance", minimum=0.1, maximum=3.0, step=0.1, unit=UnitOfTemperature.CELSIUS, default=0.6),
     SettingDescription(key="reached_delay", name="Target reached delay", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=5.0),
+    SettingDescription(key="door_open_delay", name="Door open delay before fan", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=30.0),
+    SettingDescription(key="door_close_delay", name="Doors closed delay before resume", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=60.0),
     SettingDescription(key="vent_step", name="Vent step size", minimum=1.0, maximum=50.0, step=1.0, unit=PERCENTAGE, default=10.0),
     SettingDescription(key="vent_at_target", name="Vent opening near target", minimum=0.0, maximum=50.0, step=1.0, unit=PERCENTAGE, default=10.0),
     SettingDescription(key="hot_differential", name="Heating differential", minimum=0.1, maximum=5.0, step=0.1, unit=UnitOfTemperature.CELSIUS, default=1.0),

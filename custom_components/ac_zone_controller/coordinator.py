@@ -10,7 +10,7 @@ from typing import Any
 
 from homeassistant.components.climate.const import HVACMode
 from homeassistant.core import Event, HomeAssistant
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -66,6 +66,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.previous_mode: str | None = None
         self.fan_owned = False
         self.target_stable_since: float | None = None
+        self.door_hold = False
+        self._cancel_door_refresh = None
         self.last_tuned = 0.0
         self.mode_requested_at = 0.0
         self.solar_fan_started: float | None = None
@@ -112,6 +114,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             })
         self.previous_mode = data.get("previous_mode")
         self.fan_owned = bool(data.get("fan_owned", False))
+        self.door_hold = bool(data.get("door_hold", False))
         self.last_tuned = float(data.get("last_tuned", 0.0))
         self.solar_paused = bool(data.get("solar_paused", False))
         self.solar_powered_off = bool(data.get("solar_powered_off", False))
@@ -140,6 +143,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_stop(self) -> None:
         """Remove state and timer listeners."""
+        if self._cancel_door_refresh is not None:
+            self._cancel_door_refresh()
+            self._cancel_door_refresh = None
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers.clear()
@@ -303,10 +309,43 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return any((state := self.state(entity)) is not None and state.state in ACTIVE_MEDIA_STATES
                    for entity in players)
 
-    def door_open(self) -> bool:
-        """Return whether any configured door contact currently reports open."""
-        return any((state := self.state(entity)) is not None and state.state == "on"
-                   for entity in self.entities.get(CONF_DOORS, []))
+    def _update_door_hold(self) -> None:
+        """Latch after one door stays open, then wait for all doors to stay closed."""
+        contacts = [self.state(entity) for entity in self.entities.get(CONF_DOORS, [])]
+        now = dt_util.utcnow()
+        remaining = None
+        if not contacts:
+            self.door_hold = False
+        elif self.door_hold:
+            # An unavailable contact cannot confirm that all doors are closed.
+            if all(contact is not None and contact.state == "off" for contact in contacts):
+                last_closed = max(contact.last_changed for contact in contacts)
+                remaining = self.setting("door_close_delay", default=60.0) - (
+                    now - last_closed
+                ).total_seconds()
+                self.door_hold = remaining > 0
+        else:
+            opened = [contact.last_changed for contact in contacts
+                      if contact is not None and contact.state == "on"]
+            if opened:
+                # Use each contact's own open edge so different doors cannot share a timer.
+                remaining = self.setting("door_open_delay", default=30.0) - (
+                    now - min(opened)
+                ).total_seconds()
+                self.door_hold = remaining <= 0
+
+        if self._cancel_door_refresh is not None:
+            self._cancel_door_refresh()
+            self._cancel_door_refresh = None
+        if remaining is not None and remaining > 0:
+            self._cancel_door_refresh = async_call_later(
+                self.hass, remaining, self._async_door_timeout
+            )
+
+    async def _async_door_timeout(self, _now: Any) -> None:
+        """Reevaluate HVAC as soon as an open or closed delay expires."""
+        self._cancel_door_refresh = None
+        await self.async_request_refresh()
 
     def external_solar_owner(self) -> bool:
         """Check the external JARVIS flag before issuing solar-related mode changes."""
@@ -323,7 +362,12 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._reset_solar_offset()
             self.zone_status = self._calculate_zones(self.selected_mode())
             return
+        previous_fan_owned = self.fan_owned
+        previous_door_hold = self.door_hold
         self._observe_mode(self.physical_mode())
+        self._update_door_hold()
+        if self.fan_owned != previous_fan_owned or self.door_hold != previous_door_hold:
+            await self._save()
         mode = self.selected_mode()
         external_owner = self.external_solar_owner()
         solar_owns_mode = False
@@ -350,7 +394,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and solar_owns_mode
                 and self.solar_fan_started is not None
                 and monotonic() - self.solar_fan_started < SOLAR_FAN_SECONDS
-                and not self.door_open()
+                and not self.door_hold
             ):
                 for zone in self.zone_status.values():
                     zone["desired_position"] = 100.0 if zone["enabled"] else 0.0
@@ -425,8 +469,11 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._pending_mode == FAN:
                 self.fan_owned = True
                 self._pending_mode = None
-            else:
+            elif self._last_mode is not None:
                 self.fan_owned = False
+        elif mode == HVACMode.OFF:
+            self.fan_owned = False
+            self._pending_mode = None
         if mode != self._last_mode and mode != self.solar_conditioning_mode and mode != FAN:
             self.solar_conditioning_mode = None
             self.solar_fan_started = None
@@ -574,7 +621,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.target_stable_since = None
         held = (all_reached and self.target_stable_since is not None
                 and now - self.target_stable_since >= self.setting("reached_delay", default=5))
-        return not active or self.door_open() or held
+        return not active or self.door_hold or held
 
     def _reset_solar_offset(self) -> None:
         """Clear the power tracking for the current cooling session."""
@@ -633,11 +680,11 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._reset_solar_offset()
         cooling_hold = (
-            physical == FAN and self.fan_owned and self.solar_conditioning_mode == HVACMode.COOL
+            physical == FAN and self.fan_owned and mode == HVACMode.COOL
         )
         if cooling_hold:
             # A door or satisfied-room hold can resume cooling directly when demand returns.
-            if not self.door_open() and any(zone["demand"] > 0 for zone in self.zone_status.values()):
+            if not self.door_hold and any(zone["demand"] > 0 for zone in self.zone_status.values()):
                 self.solar_fan_started = None
                 await self._set_mode(HVACMode.COOL, solar=True)
                 return True
@@ -648,7 +695,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if physical != HVACMode.HEAT and not (physical == FAN and self.fan_owned):
             self.solar_fan_started = None
             return False
-        if self.door_open():
+        if self.door_hold:
             return in_cycle
 
         indoor = numeric(self.state(self.entities.get(CONF_HOUSE_TEMPERATURE)))
@@ -866,6 +913,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Set fan temporarily or restore the user's earlier mode."""
         # Track the request before dispatch. The entity reports the new mode asynchronously.
         physical = self.physical_mode()
+        if self._pending_mode == mode and monotonic() - self.mode_requested_at < 60:
+            return
         if mode == FAN:
             if physical in CONDITIONING:
                 self.previous_mode = preserve or physical
@@ -877,8 +926,6 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not (physical == FAN and self.fan_owned and (solar or self.previous_mode == mode)):
                 return
             self._pending_mode = mode
-            if not solar:
-                self.fan_owned = False
         else:
             return
         self.mode_requested_at = monotonic()
@@ -913,6 +960,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "settings": self.settings,
             "previous_mode": self.previous_mode,
             "fan_owned": self.fan_owned,
+            "door_hold": self.door_hold,
             "last_tuned": self.last_tuned,
             "solar_paused": self.solar_paused,
             "solar_powered_off": self.solar_powered_off,

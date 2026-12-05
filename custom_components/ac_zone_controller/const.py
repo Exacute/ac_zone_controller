@@ -56,6 +56,8 @@ DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 DEFAULTS: Final = {
     "temperature_tolerance": 0.6,
     "reached_delay": 5.0,
+    "door_open_delay": 30.0,
+    "door_close_delay": 60.0,
     "vent_step": 10.0,
     "vent_at_target": 10.0,
     "hot_differential": 1.0,

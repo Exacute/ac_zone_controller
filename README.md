@@ -22,6 +22,8 @@ This repository follows the HACS custom integration layout for [Exacute/ac_zone_
 
 Global tuning values and per-room targets/gains are exposed as integration number entities. Use the integration options page to add, edit, or remove rooms.
 
+**Door open delay before fan** defaults to 30 seconds. A configured contact must stay open for that long to pause conditioning. **Doors closed delay before resume** defaults to 60 seconds. After a door hold, all configured contacts must report closed for that long before the controller can resume the previous mode if rooms still need it. Set either value to 0 for an immediate response at that stage.
+
 Turn off **Use media presence** in any room to let its thermostat call for airflow even when its media players are idle. Configured players are kept for when you turn the checkbox back on. Bedrooms also require the integration-wide bedroom presence option before their media players affect airflow.
 
 **Vent opening near target** defaults to 10% for enabled rooms that qualify for airflow and are within the temperature tolerance. The vent closes if the room goes beyond tolerance on the side where it no longer needs conditioning. On the demand side, the target opening rises exponentially up to 100%. The heating or cooling differential controls the width of that ramp, and the room gain adjusts how quickly that room opens. Vent step size still limits each physical movement. The near-target opening alone does not count as a heating or cooling request.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Add configurable door-open and all-doors-closed delays, defaulting to 30 and 60 seconds.
+- Restore cooling demand after a controller-owned Fan Only hold, including after reloading the integration.
+
 ## 0.1.5
 
 - Keep active cooling while rooms need it and adjust the Daikin setpoint after sustained grid import.

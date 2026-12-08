@@ -520,9 +520,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _control_vents(
         self, zones: dict[str, dict[str, Any]], *, circulate: bool = False
     ) -> None:
-        """Move each vent by at most one configured step toward room demand."""
+        """Apply Sleep Mode directly and move toward normal targets in steps."""
         step = self.setting("vent_step", default=10.0)
-        fan_only = self.physical_mode() == FAN and self._pending_mode not in CONDITIONING
+        fan_only = self.physical_mode() == FAN
         for zone in zones.values():
             sleep_mode = self.state(zone["sleep_mode"]) if fan_only and zone["enabled"] else None
             sleep_airflow = sleep_mode is not None and sleep_mode.state == "on"
@@ -549,7 +549,11 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             current = float(current)
             if abs(desired - current) < 1:
                 continue
-            position = max(0, min(100, round(current + max(-step, min(step, desired-current)))))
+            # Sleep Mode opens in one command. Only normal airflow uses stepped movement.
+            position = (
+                100 if sleep_airflow
+                else max(0, min(100, round(current + max(-step, min(step, desired - current)))))
+            )
             await self.hass.services.async_call(
                 "cover", "set_cover_position",
                 {"entity_id": zone["cover"], "position": position}, blocking=False

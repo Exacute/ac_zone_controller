@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Open enabled bedroom dampers directly to 100% in Fan Only when Sleep Mode is on.
+- Resume stepped, temperature-based damper control when the Daikin returns to Cool.
+
 ## 0.1.6
 
 - Add configurable door-open and all-doors-closed delays, defaulting to 30 and 60 seconds.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+- Exclude stale or invalid room temperatures from conditioning demand and gain tuning.
+- Add configurable maximum room temperature age and temperature-status diagnostics.
+- Add fixed per-room airflow balancing independent of automatic gain tuning; default 1.0 preserves existing positions.
+- Add 15 control-logic regression tests.
+
 ## 0.1.7
 
 - Open enabled bedroom dampers directly to 100% in Fan Only when Sleep Mode is on.
@@ -39,3 +46,4 @@
 - Add a notification interval setting from 5 minutes to 24 hours; reports default to hourly and remain disabled until recipients are selected.
 - Improve code comments around notification timing and failure handling.
 - Publish matching `v0.1.1` HACS release metadata so Home Assistant can present the update and restart requirement.
+

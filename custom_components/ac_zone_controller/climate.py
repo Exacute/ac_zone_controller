@@ -65,12 +65,9 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
-        """Return this room's sensor value."""
-        state = self.coordinator.state(self.room[CONF_ROOM_TEMPERATURE])
-        try:
-            return float(state.state) if state is not None else None
-        except (TypeError, ValueError):
-            return None
+        """Do not display expired measurements as current temperatures."""
+        value, _, _ = self.coordinator.room_temperature(self.room)
+        return value
 
     @property
     def native_target_temperature(self) -> float | None:
@@ -91,6 +88,8 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
             "occupied": data.get("occupied"),
             "zone_enabled": data.get("enabled"),
             "temperature_error": data.get("error"),
+            "temperature_status": data.get("temperature_status"),
+            "temperature_age_seconds": data.get("temperature_age_seconds"),
             "vent_position_target": data.get("desired_position"),
         }
 
@@ -108,3 +107,4 @@ class RoomThermostat(CoordinatorEntity[ACZoneCoordinator], ClimateEntity):
             float(value),
             room=self.room[CONF_ROOM_KEY],
         )
+

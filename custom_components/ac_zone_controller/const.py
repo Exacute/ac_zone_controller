@@ -54,6 +54,7 @@ DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 
 # Defaults apply when a setting is absent. Existing installations may have saved overrides.
 DEFAULTS: Final = {
+    "temperature_max_age": 120.0,
     "temperature_tolerance": 0.6,
     "reached_delay": 5.0,
     "door_open_delay": 30.0,
@@ -80,3 +81,4 @@ ROOM_DEFAULTS: Final = {
     "zoey_bedroom": (23.5, 22.0, 1.51),
     "harrison_bedroom": (23.5, 22.0, 1.35),
 }
+

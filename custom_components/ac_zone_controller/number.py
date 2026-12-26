@@ -28,6 +28,7 @@ class SettingDescription:
 
 # Each description links a dashboard number to a coordinator settings key and input range.
 GLOBAL_SETTINGS = (
+    SettingDescription(key="temperature_max_age", name="Maximum room temperature age", minimum=5.0, maximum=1440.0, step=5.0, unit=UnitOfTime.MINUTES, default=120.0),
     SettingDescription(key="temperature_tolerance", name="Temperature tolerance", minimum=0.1, maximum=3.0, step=0.1, unit=UnitOfTemperature.CELSIUS, default=0.6),
     SettingDescription(key="reached_delay", name="Target reached delay", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=5.0),
     SettingDescription(key="door_open_delay", name="Door open delay before fan", minimum=0.0, maximum=3600.0, step=1.0, unit=UnitOfTime.SECONDS, default=30.0),
@@ -85,6 +86,16 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
                     ),
                 ),
             ]
+        )
+        entities.append(
+            ACSettingNumber(
+                coordinator,
+                SettingDescription(
+                    key="airflow_balance", name=f"{name} airflow balance",
+                    minimum=0.5, maximum=1.0, step=0.05,
+                    room_key=key, default=1.0,
+                ),
+            )
         )
         if not room.get(CONF_ROOM_GAIN):
             entities.append(
@@ -179,3 +190,4 @@ class ACSettingNumber(CoordinatorEntity[ACZoneCoordinator], NumberEntity):
             value,
             room=room_key,
         )
+

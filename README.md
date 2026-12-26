@@ -32,6 +32,30 @@ The room climate entities expose target temperature for the Daikin's currently s
 
 To use a bedroom Sleep Mode switch, select its input boolean under **Configure → Edit a room → Sleep Mode switch**. While the switch is on and the Daikin is in Fan Only, the enabled bedroom requests 100% vent opening. When the Daikin returns to heating or cooling, the vent follows room temperature and the usual presence settings again.
 
+## Silent room sensors
+
+**Maximum room temperature age** defaults to 120 minutes and can be adjusted
+from 5 minutes to 24 hours to suit the sensors' reporting interval. A numeric
+reading is excluded from heating/cooling demand and gain tuning once its most
+recent Home Assistant report expires. The controller checks on each periodic
+refresh, even when the sensor never changes to `unavailable`. A fresh report
+automatically restores normal operation. An unchanged value is valid when it
+has a recent `last_reported` timestamp; this is not a flat-temperature detector.
+
+Room thermostat attributes expose `temperature_status` (`fresh`, `stale`,
+`unavailable`, or `unknown_age`) and `temperature_age_seconds`. Expired readings
+are shown as unknown current temperature. Stale rooms follow the existing
+missing-sensor airflow policy: hold the last damper position, except for explicit
+sleep/circulation overrides. They cannot keep conditioning on or restart it.
+If no usable occupied enabled rooms remain, the normal controller switches to
+fan-only. Door and manual-mode ownership rules still apply.
+
+This protects against reports that stop reaching Home Assistant. It cannot detect
+a device/integration repeatedly reporting a frozen value with a fresh timestamp,
+or establish the original age of a value republished on Home Assistant startup.
+
+Run the isolated coordinator regressions with `python -m unittest discover -s tests`.
+
 ## Status notifications
 
 Open **Settings → Devices & services → AC Zone Controller → Configure → AC status notifications** to choose a report interval from 5 minutes to 24 hours and one or more notification devices. The report includes the Daikin mode, house average when configured, and each room's temperature, current target, presence, enabled state, and vent position. The first report is sent after one full interval following startup. Leave the recipient list empty to disable reports.
@@ -55,3 +79,24 @@ Five continuous minutes above the grid import limit raises the Daikin's cooling 
 ## Releases and updates
 
 Each release increments the version in `custom_components/ac_zone_controller/manifest.json` and publishes a matching GitHub tag and release. HACS can then show the integration update and release notes. Install the update through HACS and restart Home Assistant when prompted; custom integration code is loaded at startup.
+
+
+## Fixed airflow balancing
+
+Each room has an **airflow balance** number, from 0.5 to 1.0 (default 1.0).
+It multiplies the calculated damper position independently of automatic gain tuning.
+For example, 0.7 changes a requested 50% opening to 35%, and 100% to 70%.
+This is a damper-position multiplier, not a measured airflow percentage.
+Heating/cooling demand and thermostat targets are unchanged. Bedroom Sleep Mode
+fan-only overrides retain their existing behavior.
+
+All rooms retain 1.0 until adjusted. Confirm system minimum-airflow requirements
+and adequate open zones before reducing a room's setting. Outlet count and duct
+length alone do not determine the correct value. Observe room temperatures and
+airflow/noise when commissioning adjustments.
+
+## Control-logic tests
+
+Run `python3 -m unittest discover -s tests -v` from the repository root.
+These tests execute production coordinator methods with mocked Home Assistant
+boundaries; they do not replace testing in Home Assistant or on HVAC hardware.

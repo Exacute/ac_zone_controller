@@ -229,6 +229,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             temperature_text = (
                 f"{temperature:.1f}{unit}" if temperature is not None else "unavailable"
             )
+            if zone.get("temperature_status") == "stale":
+                temperature_text = "stale (excluded from demand)"
             target_text = f"{target:.1f}{unit}" if target is not None else "not active"
             cover_state = self.state(room.get(CONF_ROOM_COVER))
             position = (
@@ -255,6 +257,31 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Read the mode currently selected on the physical Daikin entity."""
         state = self.state(self.entities.get(CONF_CLIMATE))
         return str(state.state) if state else None
+
+    def room_temperature(self, room: dict[str, Any]) -> tuple[float | None, str, float | None]:
+        """Reject missing or stale measurements, including unchanged numeric states.
+
+        last_reported advances for an unchanged sensor report; last_changed does
+        not. Older HA versions fall back to last_updated. The periodic control
+        refresh expires silent sensors even when no state-change event arrives.
+        """
+        state = self.state(room.get(CONF_ROOM_TEMPERATURE))
+        value = numeric(state)
+        if value is None:
+            return None, "unavailable", None
+        reported = getattr(state, "last_reported", None)
+        if reported is None:
+            reported = getattr(state, "last_updated", None)
+        try:
+            age = (dt_util.utcnow() - reported).total_seconds()
+        except (TypeError, AttributeError):
+            return None, "unknown_age", None
+        if age < 0:
+            return None, "unknown_age", None
+        max_age = self.setting("temperature_max_age", default=120.0) * 60
+        if age >= max_age:
+            return None, "stale", age
+        return value, "fresh", age
 
     def selected_mode(self) -> str | None:
         """Return the user's heat/cool choice through temporary fan-only periods."""
@@ -490,7 +517,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         for room in self.rooms:
             key = room[CONF_ROOM_KEY]
-            temp = numeric(self.state(room[CONF_ROOM_TEMPERATURE]))
+            temp, temperature_status, temperature_age = self.room_temperature(room)
             enabled, occupied = self.enabled(room), self.occupied(room)
             target = self.room_target(key, mode) if mode in CONDITIONING else None
             error = demand = desired = 0.0
@@ -507,11 +534,16 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     progress = min(1.0, (error - tolerance) * self.gain(room) / differential)
                     # Normalise the exponential so full progress always yields 100%.
                     desired = minimum + (100.0 - minimum) * expm1(2.0 * progress) / expm1(2.0)
+            # Fixed duct balancing is deliberately separate from learned gain.
+            balance = max(0.5, min(1.0, self.setting("airflow_balance", key, 1.0)))
+            desired *= balance
             result[key] = {
                 "name": room[CONF_ROOM_NAME], "temperature": temp, "target": target,
+                "temperature_status": temperature_status,
+                "temperature_age_seconds": temperature_age,
                 "error": error if temp is not None and target is not None else None,
                 "enabled": enabled, "occupied": occupied, "demand": demand,
-                "desired_position": desired, "reached": reached,
+                "desired_position": desired, "reached": reached, "airflow_balance": balance,
                 "sleep_mode": room.get(CONF_ROOM_SLEEP_MODE) if is_bedroom(room) else None,
                 "cover": room[CONF_ROOM_COVER], "mode": mode,
             }
@@ -838,6 +870,10 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (AttributeError, TypeError, ValueError):
             unit_target = None
         for room in self.rooms:
+            # A silent sensor must not increase gain or call the tuning script.
+            temp, _, _ = self.room_temperature(room)
+            if temp is None:
+                continue
             gain_entity = room.get(CONF_ROOM_GAIN)
             if gain_entity:
                 # A configured helper delegates tuning to the existing Home Assistant script.
@@ -851,7 +887,6 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Gain tuning failed for %s", room[CONF_ROOM_NAME])
                 continue
-            temp = numeric(self.state(room[CONF_ROOM_TEMPERATURE]))
             if temp is None or unit_target is None:
                 continue
             diff = abs(temp - unit_target)
@@ -970,3 +1005,4 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "solar_powered_off": self.solar_powered_off,
             "low_generation_ticks": self.low_generation_ticks,
         })
+

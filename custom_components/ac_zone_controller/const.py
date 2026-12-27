@@ -52,6 +52,14 @@ def is_bedroom(room: dict) -> bool:
 
 DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 
+# Frozen-sensor recovery. A value unchanged for this long counts as stuck even
+# when the sensor keeps re-reporting it. The first detection queues a wake poke;
+# the house average takes over after the poke's grace period and recovery ends
+# the episode as soon as the sensor reports a changed value.
+STUCK_AFTER_SECONDS: Final = 30 * 60
+STUCK_FALLBACK_AFTER_SECONDS: Final = 40 * 60
+STUCK_REPOKE_SECONDS: Final = 30 * 60
+
 # Defaults apply when a setting is absent. Existing installations may have saved overrides.
 DEFAULTS: Final = {
     "temperature_max_age": 120.0,

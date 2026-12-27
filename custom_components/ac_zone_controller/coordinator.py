@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.components.climate.const import HVACMode
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -83,6 +84,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.solar_offset_baseline: float | None = None
         self.solar_offset_blocked = False
         self.zone_status: dict[str, dict[str, Any]] = {}
+        # Stuck-sensor episodes: room key -> {"last_poke", "notified", "fallback"}.
+        self.stuck: dict[str, dict[str, Any]] = {}
         self._adjust_states: dict[str, bool] = {}
         # Wait a full interval after startup so loading or reloading the entry
         # does not itself send a status report.
@@ -231,6 +234,10 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if zone.get("temperature_status") == "stale":
                 temperature_text = "stale (excluded from demand)"
+            elif zone.get("temperature_status") == "stuck":
+                temperature_text = f"{temperature_text} (frozen, wake poke queued)"
+            elif zone.get("temperature_status") == "stuck_fallback":
+                temperature_text = f"{temperature_text} (house average fallback)"
             target_text = f"{target:.1f}{unit}" if target is not None else "not active"
             cover_state = self.state(room.get(CONF_ROOM_COVER))
             position = (
@@ -259,7 +266,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return str(state.state) if state else None
 
     def room_temperature(self, room: dict[str, Any]) -> tuple[float | None, str, float | None]:
-        """Reject missing or stale measurements, including unchanged numeric states.
+        """Resolve a room temperature, falling back to the house average when frozen.
 
         last_reported advances for an unchanged sensor report; last_changed does
         not. Older HA versions fall back to last_updated. The periodic control
@@ -267,6 +274,24 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         state = self.state(room.get(CONF_ROOM_TEMPERATURE))
         value = numeric(state)
+        # last_changed only moves when the value itself changes, so a sensor that
+        # keeps re-reporting the same reading (or one that went silent and is
+        # unavailable) ages out here. The wake poke and alerts are handled by
+        # _manage_stuck_sensors(); this read path only decides which value the
+        # room runs on: the last known value while the poke is in flight, then
+        # the house average until the sensor reports a changed value again.
+        changed = getattr(state, "last_changed", None)
+        try:
+            unchanged = (dt_util.utcnow() - changed).total_seconds()
+        except (TypeError, AttributeError):
+            unchanged = None
+        if unchanged is not None and unchanged >= STUCK_AFTER_SECONDS:
+            if unchanged < STUCK_FALLBACK_AFTER_SECONDS:
+                return value, "stuck", unchanged
+            house = numeric(self.state(self.entities.get(CONF_HOUSE_TEMPERATURE)))
+            if house is None:
+                return None, "stuck_fallback", unchanged
+            return house, "stuck_fallback", unchanged
         if value is None:
             return None, "unavailable", None
         reported = getattr(state, "last_reported", None)
@@ -282,6 +307,115 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if age >= max_age:
             return None, "stale", age
         return value, "fresh", age
+
+    async def _manage_stuck_sensors(self) -> None:
+        """Queue wake pokes and alerts for rooms whose sensors stopped responding."""
+        now = dt_util.utcnow()
+        for room in self.rooms:
+            key = room[CONF_ROOM_KEY]
+            state = self.state(room.get(CONF_ROOM_TEMPERATURE))
+            changed = getattr(state, "last_changed", None)
+            try:
+                unchanged = (now - changed).total_seconds()
+            except (TypeError, AttributeError):
+                unchanged = None
+            if unchanged is None or unchanged < STUCK_AFTER_SECONDS:
+                book = self.stuck.pop(key, None)
+                if book and (book.get("notified") or book.get("fallback")):
+                    await self._notify_room(
+                        key,
+                        f"{room[CONF_ROOM_NAME]} temperature sensor is responding "
+                        "again; the physical reading is back in control.",
+                    )
+                continue
+            book = self.stuck.setdefault(key, {})
+            if unchanged < STUCK_FALLBACK_AFTER_SECONDS and not book.get("notified"):
+                book["notified"] = True
+                await self._notify_room(
+                    key,
+                    f"{room[CONF_ROOM_NAME]} temperature has not changed for "
+                    f"{int(unchanged // 60)} minutes. A wake signal has been "
+                    "queued for the sensor; if it stays silent the house average "
+                    "takes over for that room shortly.",
+                )
+            if unchanged >= STUCK_FALLBACK_AFTER_SECONDS and not book.get("fallback"):
+                book["fallback"] = True
+                await self._notify_room(
+                    key,
+                    f"{room[CONF_ROOM_NAME]} temperature sensor is still frozen; "
+                    "the house average is now used for that room until the sensor "
+                    "reports a changed value.",
+                )
+            if (
+                book.get("last_poke") is None
+                or (now - book["last_poke"]).total_seconds() >= STUCK_REPOKE_SECONDS
+            ):
+                book["last_poke"] = now
+                await self._poke_sensor_device(room)
+
+    async def _poke_sensor_device(self, room: dict[str, Any]) -> bool:
+        """Queue a wake-up write for the sensor's Zigbee device when one exists."""
+        entity_id = room.get(CONF_ROOM_TEMPERATURE)
+        ieee = None
+        try:
+            entry = er.async_get(self.hass).async_get(entity_id)
+            if entry is not None and entry.device_id:
+                device = dr.async_get(self.hass).async_get(entry.device_id)
+                if device is not None:
+                    ieee = next(
+                        (
+                            ident
+                            for domain, ident in device.identifiers
+                            if domain == "zha"
+                        ),
+                        None,
+                    )
+        except Exception:  # noqa: BLE001 - registry lookups must never stall control
+            _LOGGER.debug("Could not resolve a device for %s", entity_id, exc_info=True)
+        if ieee:
+            # An Identify-cluster write wakes most battery devices at their next
+            # check-in. Fire and forget: the call can block until the device answers.
+            await self.hass.services.async_call(
+                "zha",
+                "set_zigbee_cluster_attribute",
+                {
+                    "ieee": ieee,
+                    "endpoint_id": 1,
+                    "cluster_id": 3,
+                    "cluster_type": "in",
+                    "attribute": 0,
+                    "value": 5,
+                },
+                blocking=False,
+            )
+            _LOGGER.info("Queued a Zigbee wake poke for %s", entity_id)
+            return True
+        # Sensors on other integrations get a generic poll nudge instead.
+        await self.hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {"entity_id": entity_id},
+            blocking=False,
+        )
+        return False
+
+    async def _notify_room(self, key: str, message: str) -> None:
+        """Raise a persistent notification about a room's sensor health."""
+        name = next(
+            (
+                room[CONF_ROOM_NAME]
+                for room in self.rooms
+                if room[CONF_ROOM_KEY] == key
+            ),
+            key,
+        )
+        _LOGGER.warning("AC sensor: %s", message)
+        await self.hass.services.async_call(
+            "persistent_notification",
+            "create",
+            {"title": f"AC temperature sensor: {name}", "message": message},
+            blocking=False,
+        )
 
     def selected_mode(self) -> str | None:
         """Return the user's heat/cool choice through temporary fan-only periods."""
@@ -383,6 +517,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _control(self) -> None:
         """Coordinate room demand while preserving the Daikin's manual heat/cool choice."""
         await self._process_heating_adjustments()
+        # Sensor health runs even when smart control is off: frozen sensors get
+        # wake pokes and alerts regardless of whether the controller acts on them.
+        await self._manage_stuck_sensors()
         if not self.smart_control_enabled():
             self.solar_fan_started = None
             self.solar_conditioning_mode = None
@@ -871,8 +1008,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unit_target = None
         for room in self.rooms:
             # A silent sensor must not increase gain or call the tuning script.
-            temp, _, _ = self.room_temperature(room)
-            if temp is None:
+            # A stuck room riding the house average must not either.
+            temp, temperature_status, _ = self.room_temperature(room)
+            if temp is None or temperature_status in ("stuck", "stuck_fallback"):
                 continue
             gain_entity = room.get(CONF_ROOM_GAIN)
             if gain_entity:

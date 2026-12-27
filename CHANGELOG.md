@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+- Detect frozen room temperature sensors in every room: a value unchanged (or unavailable) for 30 minutes queues a Zigbee wake poke (Identify cluster write) and raises a persistent notification.
+- Fall back to the configured house-average sensor per room after a 10-minute grace period, until the sensor reports a changed value again; recovery notifications end the episode.
+- Re-poke a frozen sensor every 30 minutes while it stays silent; non-Zigbee sensors receive a generic update_entity nudge instead.
+- Report `stuck` / `stuck_fallback` temperature status on zone climates and status notifications, and exclude stuck rooms from automatic gain tuning.
+
 ## 0.1.8
 
 - Exclude stale or invalid room temperatures from conditioning demand and gain tuning.

@@ -39,20 +39,35 @@ from 5 minutes to 24 hours to suit the sensors' reporting interval. A numeric
 reading is excluded from heating/cooling demand and gain tuning once its most
 recent Home Assistant report expires. The controller checks on each periodic
 refresh, even when the sensor never changes to `unavailable`. A fresh report
-automatically restores normal operation. An unchanged value is valid when it
-has a recent `last_reported` timestamp; this is not a flat-temperature detector.
+automatically restores normal operation.
 
-Room thermostat attributes expose `temperature_status` (`fresh`, `stale`,
-`unavailable`, or `unknown_age`) and `temperature_age_seconds`. Expired readings
-are shown as unknown current temperature. Stale rooms follow the existing
-missing-sensor airflow policy: hold the last damper position, except for explicit
+Room thermostat attributes expose `temperature_status` (`fresh`, `stuck`,
+`stuck_fallback`, `stale`, `unavailable`, or `unknown_age`) and
+`temperature_age_seconds`. Stale rooms follow the existing missing-sensor
+airflow policy: hold the last damper position, except for explicit
 sleep/circulation overrides. They cannot keep conditioning on or restart it.
 If no usable occupied enabled rooms remain, the normal controller switches to
 fan-only. Door and manual-mode ownership rules still apply.
 
-This protects against reports that stop reaching Home Assistant. It cannot detect
-a device/integration repeatedly reporting a frozen value with a fresh timestamp,
-or establish the original age of a value republished on Home Assistant startup.
+This protects against reports that stop reaching Home Assistant, and the
+value-republication caveat on Home Assistant startup still applies: a value
+restored at startup counts as changed until its next real update.
+
+## Frozen temperature sensors
+
+Applies to every configured room. A sensor whose value has not changed — or
+that has been `unavailable` — for **30 minutes** is treated as stuck. The
+controller queues a wake signal for its Zigbee device (an Identify-cluster
+write through ZHA, delivered at the device's next check-in) and raises a
+persistent notification. The last known reading stays in control for a
+10-minute grace period; after **40 minutes** the room runs on the configured
+house-average sensor instead. The controller re-pokes the frozen device every
+30 minutes while the episode lasts, and the physical reading resumes
+automatically the moment the sensor reports a changed value (a recovery
+notification ends the episode). Sensors without a ZHA device receive a generic
+`homeassistant.update_entity` poll nudge instead. Stuck rooms are excluded
+from hourly gain tuning, and zone climates report the `stuck` /
+`stuck_fallback` status in `temperature_status`.
 
 Run the isolated coordinator regressions with `python -m unittest discover -s tests`.
 

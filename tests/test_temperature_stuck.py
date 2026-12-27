@@ -104,55 +104,55 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     # --- read path ---------------------------------------------------------
 
     def test_just_under_threshold_stays_fresh(self):
-        self.states["sensor.room"] = state(26, changed_age=1799, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3599, reported_age=0)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "fresh")
         self.assertEqual(zone["temperature"], 26)
 
-    def test_exactly_thirty_minutes_unchanged_is_stuck(self):
+    def test_exactly_sixty_minutes_unchanged_is_stuck(self):
         # The sensor keeps re-reporting the same value (reported_age 0), so the
         # freshness path would call it fresh; the value-change clock decides.
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck")
         self.assertEqual(zone["temperature"], 26)
         self.assertGreater(zone["demand"], 0)
 
     def test_frozen_value_falls_back_to_house_average(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck_fallback")
         self.assertEqual(zone["temperature"], 23.5)
         self.assertEqual(zone["demand"], 0)
 
     def test_fallback_house_average_can_demand_cooling(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         self.states["sensor.house"] = state(26.5)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck_fallback")
         self.assertGreater(zone["demand"], 0)
 
     def test_frozen_without_house_average_reports_unknown(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         del self.c.entities["house_temperature"]
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck_fallback")
         self.assertIsNone(zone["temperature"])
 
     def test_unavailable_sensor_falls_back_to_house_average(self):
-        self.states["sensor.room"] = state("unavailable", changed_age=2400)
+        self.states["sensor.room"] = state("unavailable", changed_age=4200)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck_fallback")
         self.assertEqual(zone["temperature"], 23.5)
 
     def test_unavailable_sensor_within_threshold_stays_unavailable(self):
-        self.states["sensor.room"] = state("unavailable", changed_age=1800)
+        self.states["sensor.room"] = state("unavailable", changed_age=3600)
         zone = self.zones()["room"]
         self.assertEqual(zone["temperature_status"], "stuck")
         self.assertIsNone(zone["temperature"])
 
     def test_changed_value_ends_the_fallback(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         self.assertEqual(self.zones()["room"]["temperature_status"], "stuck_fallback")
         self.states["sensor.room"] = state(25, changed_age=10, reported_age=10)
         zone = self.zones()["room"]
@@ -164,7 +164,7 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     def test_first_detection_pokes_and_notifies_once(self):
         ENTRIES["sensor.room"] = SimpleNamespace(device_id="dev1")
         DEVICES["dev1"] = SimpleNamespace(identifiers=(("zha", "aa:bb:cc"),))
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         asyncio.run(self.c._manage_stuck_sensors())
         pokes = self.calls_to("zha")
         self.assertEqual(len(pokes), 1)
@@ -180,7 +180,7 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(book["last_poke"], NOW)
 
     def test_repeat_cycle_does_not_repoke_or_renotify(self):
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         asyncio.run(self.c._manage_stuck_sensors())
         self.services.async_call.reset_mock()
         asyncio.run(self.c._manage_stuck_sensors())
@@ -190,14 +190,14 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     def test_stuck_sensor_is_repoked_every_thirty_minutes(self):
         # No registry entry: the poke lands on the generic nudge path, whose
         # call count still proves the re-poke cadence.
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         asyncio.run(self.c._manage_stuck_sensors())
         self.c.stuck["room"]["last_poke"] = NOW - timedelta(seconds=1800)
         asyncio.run(self.c._manage_stuck_sensors())
         self.assertEqual(len(self.calls_to("homeassistant")), 2)
 
     def test_fallback_engagement_notifies_once_and_pokes(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         asyncio.run(self.c._manage_stuck_sensors())
         notes = self.calls_to("persistent_notification")
         self.assertEqual(len(notes), 1)
@@ -222,7 +222,7 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     def test_non_zha_sensor_gets_a_generic_poll_nudge(self):
         ENTRIES["sensor.room"] = SimpleNamespace(device_id="dev1")
         DEVICES["dev1"] = SimpleNamespace(identifiers=(("mqtt", "sensor"),))
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         asyncio.run(self.c._manage_stuck_sensors())
         self.assertEqual(self.calls_to("zha"), [])
         nudges = self.calls_to("homeassistant")
@@ -230,7 +230,7 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(nudges[0].args[1], "update_entity")
 
     def test_sensor_without_device_entry_still_gets_a_nudge(self):
-        self.states["sensor.room"] = state(26, changed_age=1800, reported_age=0)
+        self.states["sensor.room"] = state(26, changed_age=3600, reported_age=0)
         asyncio.run(self.c._manage_stuck_sensors())
         self.assertEqual(self.calls_to("zha"), [])
         self.assertEqual(len(self.calls_to("homeassistant")), 1)
@@ -238,19 +238,19 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     # --- interactions with other subsystems --------------------------------
 
     async def test_stuck_room_is_excluded_from_internal_gain_tuning(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         before = self.c.settings["rooms"]["room"]["gain"]
         await self.c._hourly_gain_tune(Mode.COOL)
         self.assertEqual(self.c.settings["rooms"]["room"]["gain"], before)
 
     async def test_stuck_room_does_not_call_the_tuning_script(self):
         self.room["gain_entity"] = "input_number.gain"
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         await self.c._hourly_gain_tune(Mode.COOL)
         self.assertEqual(self.calls_to("script"), [])
 
     async def test_status_report_marks_stuck_rooms(self):
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         self.c.zone_status = self.zones()
         report = self.c._build_status_report()
         self.assertIn("house average fallback", report)
@@ -258,7 +258,7 @@ class StuckSensorTests(unittest.IsolatedAsyncioTestCase):
     async def test_stuck_fallback_room_keeps_conditioning_on(self):
         # A room on the house average is still an active room: it can keep the
         # Daikin cooling and restart it after a controller-owned fan hold.
-        self.states["sensor.room"] = state(26, changed_age=2400, reported_age=2400)
+        self.states["sensor.room"] = state(26, changed_age=4200, reported_age=2400)
         self.states["sensor.house"] = state(26.5)
         await self.c._control_hvac_mode(self.zones(), Mode.COOL)
         self.services.async_call.assert_not_called()

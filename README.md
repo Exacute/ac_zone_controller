@@ -56,11 +56,11 @@ restored at startup counts as changed until its next real update.
 ## Frozen temperature sensors
 
 Applies to every configured room. A sensor whose value has not changed — or
-that has been `unavailable` — for **30 minutes** is treated as stuck. The
+that has been `unavailable` — for **1 hour** is treated as stuck. The
 controller queues a wake signal for its Zigbee device (an Identify-cluster
 write through ZHA, delivered at the device's next check-in) and raises a
 persistent notification. The last known reading stays in control for a
-10-minute grace period; after **40 minutes** the room runs on the configured
+10-minute grace period; after **70 minutes** the room runs on the configured
 house-average sensor instead. The controller re-pokes the frozen device every
 30 minutes while the episode lasts, and the physical reading resumes
 automatically the moment the sensor reports a changed value (a recovery

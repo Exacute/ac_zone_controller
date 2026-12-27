@@ -56,8 +56,8 @@ DEFAULT_NOTIFICATION_INTERVAL: Final = 60
 # when the sensor keeps re-reporting it. The first detection queues a wake poke;
 # the house average takes over after the poke's grace period and recovery ends
 # the episode as soon as the sensor reports a changed value.
-STUCK_AFTER_SECONDS: Final = 30 * 60
-STUCK_FALLBACK_AFTER_SECONDS: Final = 40 * 60
+STUCK_AFTER_SECONDS: Final = 60 * 60
+STUCK_FALLBACK_AFTER_SECONDS: Final = 70 * 60
 STUCK_REPOKE_SECONDS: Final = 30 * 60
 
 # Defaults apply when a setting is absent. Existing installations may have saved overrides.

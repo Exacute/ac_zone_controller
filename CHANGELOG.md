@@ -1,6 +1,11 @@
 # Changelog
 
+## 0.1.10
+
+- Frozen-sensor handling now waits 1 hour before treating a sensor as stuck: the wake poke and persistent notification fire at 60 minutes (previously 30), and the house-average fallback engages after 70 minutes (previously 40). The 30-minute re-poke cadence is unchanged.
+
 ## 0.1.9
+
 
 - Detect frozen room temperature sensors in every room: a value unchanged (or unavailable) for 30 minutes queues a Zigbee wake poke (Identify cluster write) and raises a persistent notification.
 - Fall back to the configured house-average sensor per room after a 10-minute grace period, until the sensor reports a changed value again; recovery notifications end the episode.

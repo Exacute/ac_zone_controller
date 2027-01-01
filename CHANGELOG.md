@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Battery-priority cooling: select a battery state-of-charge sensor under **Configure → Solar heating and cooling**. While the battery sits below the new **Battery full SOC** number (default 99.5%), the controller reserves all solar headroom for charging — the setpoint offset eases cooling to the slowest allowed level so the battery completes charging before sunset. The existing grid-import protection is unchanged: the compressor still never cools on imported power.
+- Export soak: once the battery is full, sustained grid export above the new **Export soak threshold** number (default 2000 W) engages the soak. The shared Daikin setpoint is pulled down to the new **Export soak setpoint floor** number (default 23°C) so surplus PV cools the house instead of leaving it. The clamp releases as soon as export drops, and the import rule still wins if the compressor would tip the house into importing. The solar status sensor reports `soaking_export` while the soak is active.
+- Gentle solar-stop handback (opt-in): with the new `solar_stop_handback` setting enabled, low generation no longer turns the Daikin power switch or HVAC off. The unit is handed back in fan-only with the cooling choice preserved, so zone and night routines keep control; resuming on the next sunny day only clears the pause.
+- Set the battery sensor, battery full SOC, and the two soak thresholds as tuning numbers under the AC Zone Controller device. Installations without a battery sensor keep the previous behavior plus the export soak.
+- Add 8 control-logic regression tests covering battery reservation, soak engagement and clamping, and both solar-stop behaviours.
+
 ## 0.1.10
 
 - Frozen-sensor handling now waits 1 hour before treating a sensor as stuck: the wake poke and persistent notification fire at 60 minutes (previously 30), and the house-average fallback engages after 70 minutes (previously 40). The 30-minute re-poke cadence is unchanged.

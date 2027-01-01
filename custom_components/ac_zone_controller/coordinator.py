@@ -47,6 +47,8 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entities = dict(entry.data)
         if outdoor := entry.options.get(CONF_OUTDOOR_TEMPERATURE):
             self.entities[CONF_OUTDOOR_TEMPERATURE] = outdoor
+        if battery_soc := entry.options.get(CONF_BATTERY_SOC):
+            self.entities[CONF_BATTERY_SOC] = battery_soc
         self.rooms = list(entry.options.get(CONF_ROOMS, []))
         self.bedroom_presence = entry.options.get(CONF_BEDROOM_PRESENCE, False)
         self.settings = dict(DEFAULTS)
@@ -78,6 +80,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.solar_paused = False
         self.solar_powered_off = False
         self.solar_offset = 0.0
+        self.solar_soak_active = False
         # Offset timing is session-local. A restart requires fresh import readings.
         self.solar_import_high: bool | None = None
         self.solar_import_since: float | None = None
@@ -170,6 +173,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "solar_enabled": bool(self.settings.get("solar_enabled", False)),
                 "solar_paused": self.solar_paused,
                 "solar_offset": self.solar_offset,
+                "solar_soak_active": self.solar_soak_active,
                 "external_solar_owner": self.external_solar_owner(),
             }
         except Exception as err:  # noqa: BLE001
@@ -755,6 +759,12 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.solar_offset = 0.0
                 self.solar_offset_blocked = True
             target += self.solar_offset
+            if self.solar_soak_active:
+                # Export soak (battery full, real surplus): pull the shared
+                # setpoint to the floor so surplus PV cools the house instead
+                # of leaving it. The import rule above still wins if the
+                # compressor's draw would tip the house into grid import.
+                target = min(target, self.setting("solar_soak_floor", default=23.0))
         try:
             current = float(state.attributes.get("temperature"))
         except (TypeError, ValueError):
@@ -799,6 +809,7 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _reset_solar_offset(self) -> None:
         """Clear the power tracking for the current cooling session."""
         self.solar_offset = 0.0
+        self.solar_soak_active = False
         self.solar_import_high = None
         self.solar_import_since = None
         self.solar_offset_baseline = None
@@ -914,6 +925,9 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Run solar protection only if the user has already selected cool."""
         # Legacy path for installations that have no outdoor temperature sensor.
         if not self.settings.get("solar_enabled") or self.external_solar_owner():
+            # Another owner (or nobody) holds the baton: drop the soak flag so
+            # a stale soak clamp cannot outlive its solar session.
+            self.solar_soak_active = False
             return False
         if not all(self.entities.get(key) for key in (
             CONF_SOLAR_GENERATION, CONF_SOLAR_LOAD, CONF_GRID_POWER
@@ -925,47 +939,60 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             generation = numeric(self.state(self.entities.get(CONF_SOLAR_GENERATION)))
             load = numeric(self.state(self.entities.get(CONF_SOLAR_LOAD)))
             if generation is None or load is None:
+                self.solar_soak_active = False
                 return False
             if generation < self.setting("solar_low_generation", default=100):
                 self.low_generation_ticks += 1
                 if self.low_generation_ticks >= 3 and not self.solar_paused:
                     self.solar_paused = True
-                    power = self.entities.get(CONF_POWER_SWITCH)
-                    if power:
-                        await self.hass.services.async_call(
-                            "switch", "turn_off", {"entity_id": power}, blocking=False
-                        )
+                    self.solar_soak_active = False
+                    if self.settings.get("solar_stop_handback", False):
+                        # Gentle handback: leave the unit in fan-only with the
+                        # cooling choice preserved so the zone/night routines
+                        # keep control; the compressor stops drawing power.
+                        if self.physical_mode() == HVACMode.COOL:
+                            await self._set_mode(FAN, preserve=HVACMode.COOL)
                     else:
-                        await self.hass.services.async_call(
-                            "climate", "set_hvac_mode",
-                            {"entity_id": self.entities[CONF_CLIMATE], "hvac_mode": HVACMode.OFF},
-                            blocking=False,
-                        )
-                        self.solar_powered_off = True
+                        power = self.entities.get(CONF_POWER_SWITCH)
+                        if power:
+                            await self.hass.services.async_call(
+                                "switch", "turn_off", {"entity_id": power}, blocking=False
+                            )
+                        else:
+                            await self.hass.services.async_call(
+                                "climate", "set_hvac_mode",
+                                {"entity_id": self.entities[CONF_CLIMATE], "hvac_mode": HVACMode.OFF},
+                                blocking=False,
+                            )
+                            self.solar_powered_off = True
                     await self._save()
                 return True
 
             self.low_generation_ticks = 0
             if self.solar_paused and generation >= self.setting("solar_resume_generation", default=500):
                 self.solar_paused = False
-                power = self.entities.get(CONF_POWER_SWITCH)
-                if power:
-                    await self.hass.services.async_call(
-                        "switch", "turn_on", {"entity_id": power}, blocking=False
-                    )
-                elif self.solar_powered_off and self.previous_mode == HVACMode.COOL:
-                    await self.hass.services.async_call(
-                        "climate", "set_hvac_mode",
-                        {"entity_id": self.entities[CONF_CLIMATE], "hvac_mode": HVACMode.COOL},
-                        blocking=False,
-                    )
-                    self.solar_powered_off = False
+                # With the gentle handback nothing was switched off, so resuming
+                # only clears the pause; the normal control loop owns the mode.
+                if not self.settings.get("solar_stop_handback", False):
+                    power = self.entities.get(CONF_POWER_SWITCH)
+                    if power:
+                        await self.hass.services.async_call(
+                            "switch", "turn_on", {"entity_id": power}, blocking=False
+                        )
+                    elif self.solar_powered_off and self.previous_mode == HVACMode.COOL:
+                        await self.hass.services.async_call(
+                            "climate", "set_hvac_mode",
+                            {"entity_id": self.entities[CONF_CLIMATE], "hvac_mode": HVACMode.COOL},
+                            blocking=False,
+                        )
+                        self.solar_powered_off = False
                 await self._save()
 
         if self.solar_paused:
             return True
         grid = numeric(self.state(self.entities.get(CONF_GRID_POWER)))
         if grid is None:
+            self.solar_soak_active = False
             return False
         if grid > self.setting("solar_grid_limit", default=50):
             if self.physical_mode() == HVACMode.COOL:
@@ -989,6 +1016,25 @@ class ACZoneCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         load = numeric(self.state(self.entities.get(CONF_SOLAR_LOAD)))
         if generation is not None and load is not None:
             export = min(export, max(0.0, generation - load))
+        soc = numeric(self.state(self.entities.get(CONF_BATTERY_SOC)))
+        battery_charging = (
+            soc is not None
+            and soc < self.setting("solar_battery_full_soc", default=99.5)
+        )
+        if battery_charging:
+            # Battery priority: measured grid already nets the battery's
+            # charge draw, but a mid-charge battery can sit near 0 W import
+            # while quietly eating the PV that cooling would use. Reserve the
+            # headroom for the charge so it completes before sunset; the
+            # setpoint offset eases to the slowest allowed level.
+            export = 0.0
+        # Export soak: battery full (or unknown) and real surplus. Surplus
+        # that would be exported cools the house instead; the clamp in
+        # _set_central_target pulls the shared setpoint to the soak floor.
+        self.solar_soak_active = bool(
+            not battery_charging
+            and export >= self.setting("solar_soak_watts", default=2000.0)
+        )
         reference = max(1.0, self.setting("solar_headroom_reference", default=500))
         self.solar_offset = max(-1.5, min(1.5, (reference - export) / reference * 1.5))
         return True

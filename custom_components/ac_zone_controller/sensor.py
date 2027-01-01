@@ -88,12 +88,15 @@ class SolarStatusSensor(CoordinatorEntity[ACZoneCoordinator], SensorEntity):
             return "disabled"
         if data.get("solar_paused"):
             return "paused_low_generation"
+        if data.get("solar_soak_active"):
+            return "soaking_export"
         return "active"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose controller ownership and budget adjustment."""
+        """Expose controller ownership, budget adjustment, and soak state."""
         return {
             "external_solar_owner": self.coordinator.external_solar_owner(),
             "setpoint_offset": (self.coordinator.data or {}).get("solar_offset", 0.0),
+            "soak_active": bool((self.coordinator.data or {}).get("solar_soak_active")),
         }

@@ -78,6 +78,15 @@ DEFAULTS: Final = {
     "solar_resume_generation": 500.0,
     "solar_grid_limit": 50.0,
     "solar_headroom_reference": 500.0,
+    # Battery-aware cooling (v0.2.0). While the battery sits below the full
+    # SOC the integration reserves all solar headroom for charging: the
+    # setpoint offset eases cooling to the slowest allowed level. Once the
+    # battery is full, sustained export above solar_soak_watts engages the
+    # export soak: the shared Daikin setpoint is pulled down to
+    # solar_soak_floor so surplus PV cools the house instead of leaving it.
+    "solar_battery_full_soc": 99.5,
+    "solar_soak_watts": 2000.0,
+    "solar_soak_floor": 23.0,
 }
 
 # Per-room tuples are ordered as heating target, cooling target, then damper gain.

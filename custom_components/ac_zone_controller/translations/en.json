@@ -115,9 +115,10 @@
       },
       "solar_mode": {
         "title": "Solar heating and cooling",
-        "description": "Select an outdoor temperature sensor to enable automatic mode selection while the solar controller is on. Use indoor and outdoor sensors that report in °C. Clear the sensor to use the existing cooling-only behavior.",
+        "description": "Select an outdoor temperature sensor to enable automatic mode selection while the solar controller is on. Optionally select the battery state-of-charge sensor: while the battery is below the Battery full SOC setting the controller reserves solar headroom for charging, and once full, sustained grid export engages the export soak (setpoint floor, by default 23°C). Clear the outdoor sensor to use the existing cooling-only behavior.",
         "data": {
           "outdoor_temperature": "Outdoor temperature sensor",
+          "battery_soc": "Battery state of charge sensor",
           "solar_heat_target": "House heating target (°C)"
         }
       },

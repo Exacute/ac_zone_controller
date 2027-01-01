@@ -253,23 +253,32 @@ class ACZoneOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_solar_mode(
         self, user_input: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Configure the outdoor sensor and house solar heating target."""
+        """Configure the outdoor sensor, battery SOC sensor, and heat target."""
         current = self.config_entry.options
         if user_input is not None:
             options = dict(current)
+            # Absent optional entity fields clear the saved entity.
             options.pop(CONF_OUTDOOR_TEMPERATURE, None)
+            options.pop(CONF_BATTERY_SOC, None)
             return self.async_create_entry(title="", data={**options, **user_input})
 
         schema = vol.Schema({
             vol.Optional(CONF_OUTDOOR_TEMPERATURE): _entity("sensor"),
+            # Battery awareness: while the battery is below the full-SOC
+            # setting the controller reserves solar headroom for charging;
+            # once full, sustained export engages the export soak.
+            vol.Optional(CONF_BATTERY_SOC): _entity("sensor"),
             vol.Required(
                 CONF_SOLAR_HEAT_TARGET,
                 default=current.get(CONF_SOLAR_HEAT_TARGET, 23.5),
             ): vol.All(vol.Coerce(float), vol.Range(min=16, max=30)),
         })
+        # The battery SOC sensor may live in entry data (initial setup) or in
+        # options (saved here); suggest whichever is set.
+        suggestions = {**self.config_entry.data, **current}
         return self.async_show_form(
             step_id="solar_mode",
-            data_schema=self.add_suggested_values_to_schema(schema, current),
+            data_schema=self.add_suggested_values_to_schema(schema, suggestions),
         )
 
     async def async_step_notifications(

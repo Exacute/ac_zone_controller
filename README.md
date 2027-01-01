@@ -79,11 +79,21 @@ Once the integration report is configured and verified, disable the separate JAR
 
 ## Solar settings
 
-Under **Configure → Solar heating and cooling**, select an outdoor temperature sensor and set the house heating target (default 23.5°C). Configure a house-average temperature sensor as well. Both sensors must report in °C. When solar control starts a conditioning mode, it uses a 15-minute fan-only cycle before selecting the mode. Mode selection requires adequate solar power, room demand, and qualifying indoor and outdoor temperatures. Cooling requires both temperatures to exceed the house cooling target (default 26°C). Heating requires outdoor temperature below 15°C and indoor temperature below the house heating target.
-
-If the Daikin is already cooling, room demand keeps it in Cool. An open door or satisfied rooms can still cause a Fan Only hold. When a room needs cooling again and the doors are closed, the controller resumes Cool without another circulation cycle.
+Under **Configure → Solar heating and cooling**, select an outdoor temperature sensor, optionally the battery state-of-charge sensor, and set the house heating target (default 23.5°C). Configure a house-average temperature sensor as well. Both temperature sensors must report in °C. When solar control starts a conditioning mode, it uses a 15-minute fan-only cycle before selecting the mode. Mode selection requires adequate solar power, room demand, and qualifying indoor and outdoor temperatures. Cooling requires both temperatures to exceed the house cooling target (default 26°C). Heating requires outdoor temperature below 15°C and indoor temperature below the house heating target.
 
 Five continuous minutes above the grid import limit raises the Daikin's cooling setpoint by 1°C. The controller clears the offset after five minutes within the limit, or earlier if room demand worsens by 0.5°C or the Daikin reaches the adjusted setpoint while a room still needs cooling. Individual room targets stay the same. Without an outdoor sensor, the legacy cooling-only solar rules apply.
+
+## Battery priority and export soak
+
+Select the battery state-of-charge sensor under **Configure → Solar heating and cooling** to make the cooling-only solar rules battery-aware. While the battery is below the **Battery full SOC** number (default 99.5%), the controller treats the battery's charge as the first claim on solar power: the cooling setpoint offset eases to the slowest allowed level so the battery finishes charging before sunset. The grid-import rule is unchanged — the compressor never cools on imported power.
+
+Once the battery is full, sustained grid export above the **Export soak threshold** number (default 2000 W) engages the export soak: the shared Daikin setpoint is pulled down to the **Export soak setpoint floor** number (default 23°C), so surplus solar cools the house instead of leaving it. The clamp releases as soon as export falls back below the threshold, and the import rule still wins if the compressor's draw would tip the house into importing. The **Solar controller status** sensor reports `soaking_export` while the soak is active.
+
+Without a battery sensor the controller keeps the previous behavior, plus the export soak based on export alone.
+
+**Gentle solar-stop handback** is opt-in via the `solar_stop_handback` setting. When enabled, three consecutive low-generation ticks no longer turn the Daikin power switch (or the HVAC entity) off. The unit is handed back in fan-only with the cooling choice preserved — air keeps moving and the zone/night routines stay in charge — and the next sunny day's resume only clears the pause. The default remains the legacy off-at-sunset behavior.
+
+If the Daikin is already cooling, room demand keeps it in Cool. An open door or satisfied rooms can still cause a Fan Only hold. When a room needs cooling again and the doors are closed, the controller resumes Cool without another circulation cycle.
 
 ## Current limitations
 

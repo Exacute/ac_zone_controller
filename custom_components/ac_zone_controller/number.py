@@ -44,6 +44,9 @@ GLOBAL_SETTINGS = (
     SettingDescription(key="solar_resume_generation", name="Solar resume threshold", minimum=0.0, maximum=10000.0, step=10.0, unit=UnitOfPower.WATT, default=500.0),
     SettingDescription(key="solar_grid_limit", name="Maximum grid import for cooling", minimum=0.0, maximum=3000.0, step=10.0, unit=UnitOfPower.WATT, default=50.0),
     SettingDescription(key="solar_headroom_reference", name="Solar headroom reference", minimum=50.0, maximum=10000.0, step=50.0, unit=UnitOfPower.WATT, default=500.0),
+    SettingDescription(key="solar_battery_full_soc", name="Battery full SOC", minimum=50.0, maximum=100.0, step=0.5, unit=PERCENTAGE, default=99.5),
+    SettingDescription(key="solar_soak_watts", name="Export soak threshold", minimum=0.0, maximum=10000.0, step=100.0, unit=UnitOfPower.WATT, default=2000.0),
+    SettingDescription(key="solar_soak_floor", name="Export soak setpoint floor", minimum=16.0, maximum=26.0, step=0.5, unit=UnitOfTemperature.CELSIUS, default=23.0),
 )
 
 
